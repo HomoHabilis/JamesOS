@@ -25,13 +25,18 @@ int main(void)
     br_smk_track_turn(1);
     assert(br_ui.part == BR_DRUM_PART && br_ui.page == BR_PAGE_LFO);
     br_ui.part = 0u; br_ui.page = BR_PAGE_ROUTE; br_ui.screen[BR_PAGE_ROUTE] = 0u;
-    /* The patch pages are the EDIT group; the kit mixer (KIT LEVEL) is opened by FADER BANK. */
-    br_buttons(1u << BTN_EDIT);
+    /* The patch pages are behind SCALE; the kit mixer (KIT LEVEL) is opened by FADER BANK; CHORD is Chord mode:
+     * on with its screen, and off again back to the page it was opened from. */
+    br_buttons(1u << BTN_LFO);
     assert(br_ui.page == BR_PAGE_ROUTE && br_ui.screen[BR_PAGE_ROUTE] == 1u);
     br_smk_fader_bank_select(1u);
     assert(br_gate_page());
     br_buttons(1u << BTN_EDIT);
-    assert(br_ui.page == BR_PAGE_ROUTE && br_ui.screen[BR_PAGE_ROUTE] == 0u);
+    assert(br_smk_chord_on && br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 5u);
+    br_buttons(1u << BTN_EDIT);
+    assert(!br_smk_chord_on && br_gate_page());
+    br_buttons(1u << BTN_LFO);
+    assert(br_ui.page == BR_PAGE_LFO && br_ui.screen[BR_PAGE_LFO] == 0u);
     /* Abandon an audition before changing tracks. */
     br_ui.page = BR_PAGE_SCALE; br_ui.part = 0u;
     br_part[0].sound.timbre = 17u;

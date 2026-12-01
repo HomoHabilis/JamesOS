@@ -3,20 +3,14 @@
 #define BR_AUDIO_DEADLINE_H
 #include "../hal/fm1_audio_rate.h"
 
-/* Fixed T4 budget for one 256-frame half, measured with the existing floor
- * conversion. Reserve twice the observed maximum post-final-worker-wait-to-ack tail. */
 #define BR_AUDIO_HALF_DEADLINE_TICKS FM1_AUDIO_HALF_TICKS
-#if FM1_NATIVE_OUTPUT_32K
-#define BR_AUDIO_PIPELINE_TAIL_RESERVE_TICKS FM1_NATIVE32_TAIL_RESERVE_TICKS
-#else
 #define BR_AUDIO_PIPELINE_TAIL_RESERVE_TICKS 9216u
-#endif
 #define BR_AUDIO_PIPELINE_SOURCE_BUDGET_TICKS \
     (BR_AUDIO_HALF_DEADLINE_TICKS - BR_AUDIO_PIPELINE_TAIL_RESERVE_TICKS)
 
 /* The HANG limit: how long CPU0 waits for a CPU1 that has accepted a job before it takes CPU1 for hung and
  * holds it in reset (for good: CPU1 is never restarted at runtime). It is one half after the half's source
- * deadline, about 269,000 ticks (1.93 half periods, 11.2 ms) from the render start. A CPU1 that is merely
+ * deadline. A CPU1 that is merely
  * LATE (a heavy master filter, a long source job) completes inside it; the block is then delivered late
  * like any over-budget block (the overrun counter sees it, or the late-drop guard when the source graph
  * was cut) and CPU1 stays in service. Every wait below measures it from the same source deadline, so
@@ -41,7 +35,6 @@ static inline __attribute__((always_inline)) uint32_t br_audio_stream_wait_ticks
                                                   uint32_t deadline_tick, uint32_t now)
 {
     int32_t left = (int32_t)(deadline_tick + BR_AUDIO_C1_HANG_AFTER_DEADLINE_TICKS - now);
-    /* A deadline more than a half away from now is not this half's: keep the minimum. */
     return deadline_valid && left > (int32_t)BR_AUDIO_STREAM_WAIT_MIN_TICKS &&
         left <= (int32_t)BR_AUDIO_C1_HANG_TICKS ? (uint32_t)left : BR_AUDIO_STREAM_WAIT_MIN_TICKS;
 }

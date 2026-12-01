@@ -141,7 +141,7 @@ static double kit_energy(uint32_t lane_level, uint32_t part_level)
     const uint32_t lane = 0u;
     double energy = 0.0;
     br_app_init(); fm1_ms = 2000u;
-    br_load_preset(BR_DRUM_PART, BR_KIT_BRAIDS);
+    br_load_preset(BR_DRUM_PART, BR_KIT_PLAITS);
     br_part[BR_DRUM_PART].revision++;
     br_part[BR_DRUM_PART].lane_level[lane] = lane_level;
     br_part[BR_DRUM_PART].sound.level = part_level;

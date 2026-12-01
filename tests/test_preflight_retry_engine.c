@@ -109,7 +109,11 @@ void braids_perc_init(void *s,uint32_t seed) { (void)s;(void)seed;unexpected(); 
 uint32_t plaits_quiet(const void *s) { (void)s; return quiet_plaits; }
 uint32_t plaits_quiet_long(const void *s) { (void)s; return quiet_plaits; }
 void plaits_skip_frames(void *s, uint32_t n) { (void)s; (void)n; }
-#if BR_MODEL_MOD_EXPERIMENT
+/* Chord voices (instrument_audio.c BR_CHORD_VOICE): no chord steps here, so never built. */
+const uint32_t plaits_state_header_bytes = 5552u;
+int plaits_split_state_init(void *h, uint32_t hb, void *a, uint32_t ab, uint32_t m, uint32_t seed)
+{ (void)h; (void)hb; (void)a; (void)ab; (void)m; (void)seed; unexpected(); return 0; }
+#if BR_MODEL_MOD
 uint32_t plaits_compact_state_bytes(uint32_t model) { (void)model; unexpected(); return 0u; }
 #endif
 uint32_t plaits_kit_quiet_mask(const void *s,uint32_t m)

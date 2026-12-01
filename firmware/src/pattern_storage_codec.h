@@ -1,4 +1,3 @@
-/* Host-side experimental bounded codec. No device storage operations. */
 #ifndef FM1_PATTERN_STORAGE_CODEC_H
 #define FM1_PATTERN_STORAGE_CODEC_H
 #include <stddef.h>

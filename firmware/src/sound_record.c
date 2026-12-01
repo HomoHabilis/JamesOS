@@ -43,7 +43,9 @@ static int valid(const sound_record_state *s) {
         ((s->sound.drum_voice_mask >> 2) & 3u) == 3u ||
         ((s->sound.drum_voice_mask >> 4) & 3u) == 3u ||
         ((s->sound.drum_voice_mask >> 6) & 3u) == 3u) return 0;
-    return s->sound.preset == BR_KIT_BRAIDS || s->sound.preset == BR_KIT_PLAITS ||
+    /* 48 is the retired Braids kit: an old record still decodes, and the drum track then takes the
+     * Plaits kit (the engine replaces a preset its track cannot hold). */
+    return s->sound.preset == BR_KIT_RETIRED_BRAIDS || s->sound.preset == BR_KIT_PLAITS ||
            (s->sound.preset >= BR_FIRST_PLAITS && s->sound.preset < BR_FIRST_PLAITS + BR_PLAITS_MODEL_COUNT);
 }
 int sound_record_encode(uint8_t *out, const sound_record_state *s) {

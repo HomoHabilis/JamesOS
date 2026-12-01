@@ -5,7 +5,7 @@
 #else
 #define DINGHY_EMULATOR_SAVE 1
 #endif
-#define BR_PATTERN_SONG_EXPERIMENT 1
+#define BR_PATTERN_SONG 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
 #undef main

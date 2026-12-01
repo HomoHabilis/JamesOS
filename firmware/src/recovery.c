@@ -4,8 +4,7 @@
 /* Application-level recovery, not a second firmware bank. The intact app's
  * startup, RAM flash driver and USB stack are still required. TIMER5, audio,
  * settings, samples, projects, editor and normal UI are never started here.
- * SMK-37 Pro: the flash chip is identified (ota_flash_ok) in fm1_cstart before rescue entry,
- * not here. */
+ * Both products identify flash at rescue entry, including early power-step failures. */
 #include "../product.h"
 static uint32_t recovery_last, recovery_fraction, recovery_usb_last;
 
@@ -65,15 +64,23 @@ static void recovery_main(void)
     bootguard.pending = 2;                   /* WDT/exception here falls back to ROM */
     recovery_last = recovery_usb_last = fm1_ticks();
     recovery_fraction = fm1_ms = 0;
-#if BR_PRODUCT_FM1
-    /* No persist_boot or OTA cleanup: no flash write just for entering rescue. */
+    /* Detect here as power-step rescue precedes the normal SMK flash probe.
+     * This is read-only: do not claim or erase project storage in rescue. */
     if (flash_worker_park() == 0) {
-        flash_ok = fl_jedec_known(FL_FAR(fl_jedec_ram)());
-        (void)flash_worker_resume();
-    } else {
-        flash_ok = 0u;
-    }
+        uint8_t known = (uint8_t)fl_jedec_known(FL_FAR(fl_jedec_ram)());
+        if (flash_worker_resume()) known = 0u;
+#if BR_PRODUCT_SMK37
+        ota_flash_ok = known;
+#else
+        flash_ok = known;
 #endif
+    } else {
+#if BR_PRODUCT_SMK37
+        ota_flash_ok = 0u;
+#else
+        flash_ok = 0u;
+#endif
+    }
     lcd_init();
     lcd_fill(0, 0, 240, 240, C_BLACK);
     draw_text_box(0, 64, 240, 2u, APP_NAME " USB RESCUE", C_WHITE, 1);
@@ -85,6 +92,13 @@ static void recovery_main(void)
                   flash_ok ? "OPEN THE INSTALLER" : "UNKNOWN FLASH", C_WHITE, 1);
 #endif
     draw_text_box(0, 164, 240, 2u, "AUDIO OFF", C_WHITE, 1);
+    {   /* why: one line of reason, one of codes, one of supply registers (start_note.h) */
+        char why[40], codes[40], regs[40];
+        fm1_start_note_lines(&fm1_start_note, why, codes, regs);
+        draw_text_box(0, 192, 240, 1u, why, C_WHITE, 1);
+        draw_text_box(0, 204, 240, 1u, codes, C_WHITE, 1);
+        draw_text_box(0, 216, 240, 1u, regs, C_WHITE, 1);
+    }
     lcd_sync();
     usb_start();
     for (;;) recovery_step();

@@ -152,6 +152,22 @@ def model_of(text):
     return text.split("_")[0].removeprefix("ota-")
 
 
+SMK_VENDOR_LOADER = "ota-SMK-37 family stock loader"     # validate_package's label for M-VAVE's SMK-37 loader
+
+
+def expected_loader(loader_identity, unit):
+    """The loader identity to wait for: the validator's name, adjusted to the unit it is started from.
+    M-VAVE's SMK-37 loader answers "ota-" + the identity of the firmware that started it, and its FM-1 loader
+    "ota-FM-1_015", or "ota-FM-1_016" when started from M-VAVE's FM-1_016 (the web installer's loaderFor).
+    `unit` is the identity the unit answers now: a running firmware, or a loader of an install to resume."""
+    bare = unit.removeprefix("ota-")
+    if loader_identity == SMK_VENDOR_LOADER:
+        return "ota-" + bare if re.fullmatch(r"SMK-37 Pro_[0-9]+", bare) else loader_identity
+    if loader_identity == "ota-FM-1_015" and bare == "FM-1_016":
+        return "ota-FM-1_016"
+    return loader_identity
+
+
 # ------------------------------------------------------------------ MIDI ---
 
 class MidoLink:
@@ -427,9 +443,14 @@ class Updater:
     def install(self, dev, image, product, loader_identity, step=lambda *a: None):
         """running firmware -> loader -> new firmware; dev from find(). A device already in
         update mode only needs the write."""
+        loader_identity = expected_loader(loader_identity, dev.id.text)
         if model_of(dev.id.text) != model_of(product):
             dev.link.close()
             raise InstallError("model", f"the device is {dev.id.text}, the package is for {product}")
+        if loader_identity == "ota-FM-1_016" and dev.id.text.removeprefix("ota-") != "FM-1_016":
+            dev.link.close()           # the package that clears the project store: for M-VAVE's V16 only
+            raise InstallError("model", f"this package erases the saved projects and is only for an FM-1 on M-VAVE "
+                                        f"firmware V16; the device is {dev.id.text}. Nothing was written.")
         if dev.id.loader and dev.id.text.casefold() != loader_identity.casefold():
             dev.link.close()           # another firmware's loader: its image layout may differ
             raise InstallError("foreign", f"the FM-1 is in the update mode of another firmware ({dev.id.text}): "
@@ -457,7 +478,8 @@ def load_package(path, _force=False):
         raise InstallError("badpkg", f"{path}: package validation failed ({e}); nothing was written. "
                                      "Download it again.") from e
     loader_identity = validation.get("loader_identity")
-    if not isinstance(loader_identity, str) or not re.fullmatch(r"ota-" + re.escape(model_of(product)) + r"_[0-9]+", loader_identity):
+    if not isinstance(loader_identity, str) or not (re.fullmatch(r"ota-" + re.escape(model_of(product)) + r"_[0-9]+", loader_identity)
+                                                     or (loader_identity == SMK_VENDOR_LOADER and model_of(product) == "SMK-37 Pro")):
         raise InstallError("badpkg", f"{path}: independent validation did not identify the embedded loader; "
                                      "nothing was written.")
     image = logical_image(raw)

@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
-#define BR_MIDI_CLOCK_EXPERIMENT 1
+#define BR_MIDI_CLOCK 1
 #define MQ 64u
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 static uint32_t midi_in_q[MQ], midi_in_time_q[MQ], midi_in_generation_q[MQ];

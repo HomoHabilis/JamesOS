@@ -1,4 +1,3 @@
-/* Host experiment: bounded-input encoder for the existing PSC3 codec. */
 #ifndef FM1_PATTERN_CODEC_SOURCE_H
 #define FM1_PATTERN_CODEC_SOURCE_H
 #include <stddef.h>

@@ -345,6 +345,14 @@ static SMK_SCAN void smk__keys(uint32_t now)
             fm1_in.ks_rel[k] = 0;
             continue;
         }
+        /* A press that skipped contact 1 (both contacts in one frame, or contact 2 alone) waits one frame in state
+         * 2: still closed then, it plays as before (T = 10, the full velocity); open, it was a one-frame misread,
+         * not a key (seen on the unit, 22 Nov 2026: 5 ms notes at velocity 127 on keys nobody touched while a
+         * chord was held). */
+        if (st == 2u && s == 0u) {
+            fm1_in.ks_stab[k] = 0;
+            continue;
+        }
         if (s == 0u) {                                    /* contact 1 open: a release after a few frames */
             if (++fm1_in.ks_rel[k] < SMK_KEY_REL)
                 continue;
@@ -355,10 +363,15 @@ static SMK_SCAN void smk__keys(uint32_t now)
             continue;
         }
         fm1_in.ks_rel[k] = 0;
-        if (st == 0u)
+        if (st == 0u) {
             fm1_in.ks_t1[k] = now;                        /* contact 1 made (or both in one frame) */
+            if (s == 3u) {                                /* confirm in the next frame (above) */
+                fm1_in.ks_stab[k] = 2u;
+                continue;
+            }
+        }
         if (s == 3u && st != 3u) {                        /* contact 2 made: the note, timed from contact 1 */
-            uint32_t T = 10u + (now - fm1_in.ks_t1[k]) / (100u * FM1_TICKS_PER_US);   /* stock 0.1 ms frames */
+            uint32_t T = 10u + (st == 2u ? 0u : (now - fm1_in.ks_t1[k]) / (100u * FM1_TICKS_PER_US));   /* stock 0.1 ms frames */
             uint32_t x = T <= 0x3FEu ? 0x3FFu - T : 1u;
             smk__key_event(k, smk_vel7(smk_curve(smk_trim_key[k], x)));
         }
@@ -621,10 +634,16 @@ static inline void fm1__unlock(uint32_t old)
 static int32_t fm1_enc_take(uint32_t e)
 {
     uint32_t k = fm1__lock();
-    static const uint8_t physical[FM1_NENC] = {4, 5, 0, 1, 2, 3, 6, 7};
-    uint32_t channel = physical[e];
-    int32_t s = fm1_in.enc_steps[channel];
-    fm1_in.enc_steps[channel] = 0;
+    /* Logical id (platform.c ENC_*) -> physical knob K1..K8 = 0..7; 0xff: no knob. The page's four knobs
+     * (ENC_KNOB1..4) are K5..K8; K1..K4 are the HOME main knobs (ENC_HOME1..4 = 8..11); SELECT,
+     * ALGORITHM and PRESETS have no knob here. */
+    static const uint8_t physical[12] = {0xff, 0xff, 4, 5, 6, 7, 0xff, 0xff, 0, 1, 2, 3};
+    int32_t s = 0;
+    uint32_t channel = e < 12u ? physical[e] : 0xffu;
+    if (channel < FM1_NENC) {
+        s = fm1_in.enc_steps[channel];
+        fm1_in.enc_steps[channel] = 0;
+    }
     fm1__unlock(k);
     return s;
 }
@@ -692,19 +711,21 @@ static void fm1_led_level(uint32_t id, fm1_led_level_t level)
 
 }
 
-/* fm1_adc.h stand-ins for main.c: the battery comes from mux C; the FM-1's MASTER pot is knob K8 here, as a
- * virtual pot (0..1023, 24 a detent; starts at 724: master_q12 2048, the level the firmware starts with) */
+/* fm1_adc.h stand-ins: the battery comes from mux C; the FM-1's MASTER pot is a virtual pot here
+ * (0..1023): no knob sets it (K8 is a page knob); smk_master_level_set() is for the HOME page. It starts at
+ * 1023, full level. */
 enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
-#define SMK_ENC_MASTER 7u          /* K8 */
-static int32_t smk_master = 724;
-static int32_t fm1_enc_take(uint32_t e);
+static int32_t smk_master = 1023;
+static inline int32_t smk_master_level_get(void) { return smk_master; }
+static inline void smk_master_level_set(int32_t level)
+{
+    smk_master = level < 0 ? 0 : level > 1023 ? 1023 : level;
+}
 static int32_t fm1_adc_read(uint32_t ch)
 {
     if (ch == FM1_ADC_BATT)
         return fm1_in.batt ? (int32_t)fm1_in.batt : -1;
     if (ch == FM1_ADC_MASTER) {
-        smk_master += fm1_enc_take(SMK_ENC_MASTER) * 24;
-        smk_master = smk_master < 0 ? 0 : smk_master > 1023 ? 1023 : smk_master;
         return smk_master;
     }
     return -1;

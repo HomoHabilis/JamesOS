@@ -134,11 +134,11 @@ int main(int argc, char **argv)
       }
     }
     ui_test_lcd_blits = 0; br_ui.screen[BR_PAGE_HOME] = 1; br_draw_page_dots(0); HD_CHECK(ui_test_lcd_blits == 1, "ui_test_lcd_blits == 1");
-    {   /* HOME has two dots; the second is centred near (124, 203). */
+    {   /* HOME has two dots (SMK-37: three, the filter page last); the last is centred near (124, 203) (SMK-37: 127). */
         int32_t n = 0, sx = 0, sy = 0;
         for (int32_t y = 196; y < 212; ++y) for (int32_t x = 100; x < 140; ++x)
             if (fb[y * 240 + x] == br_ui_accent) { ++n; sx += x; sy += y; }
-        HD_CHECK(n > 0 && abs(sx / n - 124) <= 1 && abs(sy / n - 203) <= 1, "lit page dot at (%d, %d), %d px",
+        HD_CHECK(n > 0 && abs(sx / n - (BR_PRODUCT_SMK37 ? 127 : 124)) <= 1 && abs(sy / n - 203) <= 1, "lit page dot at (%d, %d), %d px",
                  n ? sx / n : -1, n ? sy / n : -1, n);
         for (int32_t x = 100; x < 140; ++x) HD_CHECK(fb[229 * 240 + x] != br_ui_accent, "no dot on row 229 (x %d)", x);
     }

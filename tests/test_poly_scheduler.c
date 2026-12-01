@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Exercise the real source queue with six isolated experimental voices. */
-#define BR_POLY_SCHEDULER_EXPERIMENT 1
 #define main reconstruction_fixture_main
 #include "test_partial_frame_reconstruction.c"
 #undef main
@@ -45,6 +44,86 @@ static void chord_level(uint32_t part, uint32_t model, uint32_t count, uint32_t 
     br_engine_render(bus, BR_BLOCK); br_fx_fusion_cancel();
     assert(br_poly_scheduler_leave(1));
     *rms = sqrt(acc / samples); *peak = top;
+}
+
+/* MPE (midi_mpe.h): one polyphonic voice started with note tag `tag`, with the given zone and channel
+ * state. Returns the rising zero crossings (its pitch) and the energy of the track row. */
+static void mpe_voice(uint32_t part, uint32_t zone, uint32_t tag, uint32_t channel, int32_t bend_q7,
+                      uint32_t pressure, uint32_t slide, int32_t track_bend_q7, uint32_t *crossings /* the period in samples */, double *energy)
+{
+    br_sound_t sound;
+    double acc = 0.0; uint32_t kept = 0u;
+    static float keep[8192];
+    configure(BR_KIT_808, 0u);
+    br_preset_sound(BR_FIRST_PLAITS + 0u, &sound);
+    sound.attack = 0u; sound.decay = 0u; sound.sustain = 127u; sound.level = 127u;
+    sound.delay = 0u; sound.reverb = 0u; sound.drive = 0u; sound.timbre = 40u; sound.color = 20u;
+    sound.filter = 127u; sound.filter_resonance = 0u; sound.filter_keytrack = 0u;
+    br_part[part].sound = sound; br_part[part].fx.mod_mix = 0u; br_part[part].revision += 2u;
+    br_snapshot(part); br_build_effective(part);
+    assert(br_poly_scheduler_enter(part, 1));
+    for (uint32_t c = 0; c < BR_MPE_CHANNELS; ++c) { br_mpe_bend_q7[c] = 0; br_mpe_pressure[c] = 0u; br_mpe_slide[c] = BR_MPE_SLIDE_CENTER; }
+    br_mpe_part = (uint8_t)zone;
+    br_mpe_bend_q7[channel] = (int16_t)bend_q7; br_mpe_pressure[channel] = (uint8_t)pressure; br_mpe_slide[channel] = (uint8_t)slide;
+    br_midi_bend_q7[part] = track_bend_q7;
+    br_engine_note_on_tagged(part, 48u, 127u, tag);
+    for (uint32_t block = 0; block < 80u; ++block) {
+        br_engine_render(bus, BR_BLOCK);
+        assert(br_fx_fusion_complete(bus, BR_BLOCK));
+        br_fx_fusion_cancel();
+        if (block >= 40u) for (uint32_t i = 0; i < BR_BLOCK; ++i) {
+            int32_t v = bus[part][i];
+            if (kept < 8192u) keep[kept++] = (float)v;
+            acc += (double)v * v;
+        }
+    }
+    br_engine_note_off_tagged(part, 48u, tag);
+    br_engine_render(bus, BR_BLOCK); br_fx_fusion_cancel();
+    assert(br_poly_scheduler_leave(1));
+    br_mpe_part = 0u; br_midi_bend_q7[part] = 0;
+    for (uint32_t c = 0; c < BR_MPE_CHANNELS; ++c) { br_mpe_bend_q7[c] = 0; br_mpe_pressure[c] = 0u; br_mpe_slide[c] = BR_MPE_SLIDE_CENTER; }
+    {   /* the period: the shortest lag whose autocorrelation is within 5 % of the best */
+        static double corr[1400]; double best = 0.0; uint32_t lag, period = 0u;
+        for (lag = 40u; lag < 1400u; ++lag) {
+            double sum = 0.0;
+            for (uint32_t i = 0; i + 1400u < kept; ++i) sum += (double)keep[i] * keep[i + lag];
+            corr[lag] = sum; if (sum > best) best = sum;
+        }
+        for (lag = 41u; lag + 1u < 1400u && !period; ++lag)
+            if (corr[lag] > 0.95 * best && corr[lag] >= corr[lag - 1u] && corr[lag] >= corr[lag + 1u]) period = lag;
+        *crossings = period;
+    }
+    *energy = acc;
+}
+static void mpe_checks(void)
+{
+    const uint32_t midi3 = 256u + 3u * 128u + 48u;        /* note 48 on MIDI channel 3 */
+    uint32_t base, up, same, key, off, track, expr, both; double e0, e1, e2;
+    assert(br_mpe_tag_channel(midi3) == 3u && br_mpe_tag_channel(5u) == 0u && br_mpe_tag_channel(4096u + 48u) == 0u);
+    assert(br_mpe_tag_channel(256u + 128u) == 1u && br_mpe_tag_channel(256u + 16u * 128u + 127u) == 16u);
+    assert(br_mpe_member_bend_q7(16383u) == 6143 && br_mpe_member_bend_q7(0u) == -6144 && br_mpe_member_bend_q7(8192u) == 0);
+    assert(br_mpe_master_bend_q7(16383u) == 255 && br_mpe_master_bend_q7(0u) == -256 && br_mpe_master_bend_q7(8192u) == 0);
+    assert(br_mpe_timbre(40u, 64u) == 40u && br_mpe_timbre(40u, 127u) == 127u && br_mpe_timbre(40u, 0u) == 0u && br_mpe_timbre(40u, 74u) == 60u);
+    assert(br_mpe_color(20u, 0u) == 20u && br_mpe_color(20u, 50u) == 70u && br_mpe_color(20u, 127u) == 127u);
+    mpe_voice(0u, 1u, midi3, 3u, 0, 0u, 64u, 0, &base, &e0);
+    mpe_voice(0u, 0u, midi3, 3u, 0, 0u, 64u, 0, &same, &e1);
+    assert(same == base && e1 == e0);                      /* a zone with nothing moved changes nothing */
+    mpe_voice(0u, 1u, midi3, 3u, 1536, 0u, 64u, 0, &up, &e1);
+    mpe_voice(0u, 1u, 5u, 3u, 1536, 0u, 64u, 0, &key, &e1);     /* a key's voice ignores channel 3 */
+    mpe_voice(0u, 0u, midi3, 3u, 1536, 0u, 64u, 0, &off, &e1);  /* MPE off: no per-note bend */
+    mpe_voice(0u, 2u, midi3, 3u, 1536, 0u, 64u, 0, &expr, &e1); /* another track is the zone */
+    mpe_voice(0u, 1u, midi3, 4u, 1536, 0u, 64u, 0, &both, &e1); /* another channel's bend */
+    mpe_voice(0u, 0u, midi3, 3u, 0, 0u, 64u, 1536, &track, &e1);/* the whole-track bend, MPE or not */
+    printf("mpe: period at rest %u samples, per-note bend +12 %u, track bend +12 %u\n", base, up, track);
+    assert(base > 100u && base * 100u > up * 195u && base * 100u < up * 205u);   /* an octave up: half the period */
+    assert(track == up);
+    assert(key == base && off == base && expr == base && both == base);
+    mpe_voice(0u, 1u, midi3, 3u, 0, 100u, 64u, 0, &same, &e1);  /* pressure: COLOR */
+    mpe_voice(0u, 1u, midi3, 3u, 0, 0u, 120u, 0, &same, &e2);   /* slide: TIMBRE */
+    assert(e1 != e0 && e2 != e0 && e1 != e2);
+    mpe_voice(0u, 1u, 5u, 3u, 0, 100u, 120u, 0, &same, &e1);    /* a key's voice: no expression */
+    assert(e1 == e0);
+    puts("mpe: per-note bend, pressure and slide reach only the voice their channel started");
 }
 
 /* The whole chain to the master output with delay, drive and reverb on: peak, the longest run of samples
@@ -127,12 +206,10 @@ int main(int argc, char **argv)
     assert(!br_poly_scheduler_enter(0u, 1));
     assert(memcmp(original_dsp, br_dsp, sizeof original_dsp) == 0);
     br_punch_effect = 0u;
-#if BR_AUDIO_STAGGER_COLD_SYNTH_STARTS
     br_deferred_start[0].valid = 1u;
     assert(!br_poly_scheduler_enter(0u, 1));
     assert(memcmp(original_dsp, br_dsp, sizeof original_dsp) == 0);
     br_deferred_start[0].valid = 0u;
-#endif
     br_preset_sound(BR_FIRST_PLAITS + model, &sound);
     sound.attack = 0u; sound.decay = 0u; sound.sustain = 127u; sound.level = 100u;
     br_part[selected].sound = sound;
@@ -276,12 +353,10 @@ int main(int argc, char **argv)
     br_engine_note_on_tagged(selected, 67u, 100u, 19u);
     br_take_events();
     assert(br_poly_scheduler_events.count == 1u);
-#if BR_AUDIO_STAGGER_COLD_SYNTH_STARTS
     br_deferred_start[0].valid = 1u;
     br_deferred_start[0].due = 0u;
     br_take_events();
     assert(br_deferred_start[0].valid);
-#endif
     br_playing = 1u;
     memset(bus, 0x5a, sizeof bus);
     br_engine_render(bus, BR_BLOCK);
@@ -301,9 +376,7 @@ int main(int argc, char **argv)
     br_audio_source_queue.completed++;
     assert(br_poly_scheduler_transport(1));
     assert(!br_poly_scheduler_enabled);
-#if BR_AUDIO_STAGGER_COLD_SYNTH_STARTS
     assert(!br_deferred_start[0].valid);
-#endif
     br_take_events();
     assert(br_playing && br_event_read == br_event_write);
     br_engine_note_off_tagged(selected, 67u, 19u);
@@ -406,6 +479,7 @@ int main(int argc, char **argv)
 #if defined(BR_POLY_TEST_TWO_CORES)
     assert(fwrite(trace, sizeof trace, 1u, stdout) == 1u);
 #else
+    mpe_checks();
     puts("polyphonic sources run through the real worker queue");
 #endif
 }

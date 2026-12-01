@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Legacy IDs 0..51 remain named for save/restore compatibility. Track-role
- * selection exposes Plaits models 52..75 and kits 48..50/76 only. */
+ * selection exposes Plaits models 52..75 and the Plaits kit (76) only. */
 #include "instrument.h"
 static const char *const br_names[BR_PRESET_COUNT] = {
     "CSAW", "MORPH", "SAW SQUARE", "SINE TRI", "BUZZ", "SQUARE SUB",
@@ -11,7 +11,7 @@ static const char *const br_names[BR_PRESET_COUNT] = {
     "PLUCKED", "BOWED", "BLOWN", "FLUTED", "BELL", "DRUM", "KICK",
     "CYMBAL", "SNARE", "WAVETABLE", "WAVE MAP", "WAVE LINE",
     "PARA WAVE", "NOISE FILTER", "TWIN PEAKS", "CLOCK NOISE",
-    "GRAN CLOUD", "PARTICLE", "QPSK", "QUESTION", "BRAIDS KIT",
+    "GRAN CLOUD", "PARTICLE", "QPSK", "QUESTION", "RETIRED KIT",
     "80S KIT", "90S KIT", "RESERVED"
 #if BR_ENABLE_PLAITS
     ,

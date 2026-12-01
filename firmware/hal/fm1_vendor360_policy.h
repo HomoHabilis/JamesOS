@@ -44,36 +44,8 @@ typedef struct {
     int (*timer_ready)(void *);
 } fm1_vp_io_t;
 
-/* Reset signatures observed on this instrument: physical power-on (1,1),
- * software P33 reset (0x40,1), and update handoff (0x40,0x20). The 396
- * physical power tuple remains inferred. Reset matching alone never authorizes
- * a write: the target must also match clock and P33 profiles. */
-static inline int fm1_vp_reset_profile_eligible(uint32_t p3, uint32_t rst_src)
-{
-    return (p3 == 0x01u && rst_src == 0x01u) ||
-           (p3 == 0x40u && (rst_src == 0x01u || rst_src == 0x20u));
-}
-
-/* The 396 MHz updater and P33 reset tuples were observed on this instrument.
- * The physical tuple is inferred from the measured 360 physical detector and
- * 396 boot selectors; it requires a real full-off 396 observation. */
-static inline int fm1_vp_entry_profile_eligible(uint32_t p3, uint32_t rst_src,
-                                                const fm1_vp_sample_t *sample)
-{
-    static const uint8_t warm[FM1_VP_COUNT] =
-        {0xfb,0x20,0x58,0x44,0x0c,0xa5,0x96,0x1e,0x3d,0x00,0x00};
-    static const uint8_t cold[FM1_VP_COUNT] =
-        {0x77,0x60,0x18,0x44,0x0c,0x00,0x00,0x1e,0x3d,0x00,0x20};
-    static const uint8_t physical[FM1_VP_COUNT] =
-        {0x77,0x60,0x18,0x44,0x0c,0x00,0x00,0x1e,0x05,0x00,0x20};
-    const uint8_t *expected;
-    uint32_t i;
-    if (!sample || !fm1_vp_reset_profile_eligible(p3, rst_src)) return 0;
-    expected = p3 == 1u ? physical : (rst_src == 0x20u ? warm : cold);
-    for (i = 0u; i < FM1_VP_COUNT; ++i)
-        if (sample->raw[i] != expected[i]) return 0;
-    return 1;
-}
+/* Entry state (both products): a safe regulator mode (checked in fm1_vp_run) and the 396 MHz clock
+ * fingerprint below. The 11 starting register values are recorded by the caller, not required. */
 
 /* 1481's observed 396/1/2 fingerprint with a 24-MHz oscillator. Register
  * equality is not an independent measurement of frequency or rail voltage. */

@@ -39,6 +39,6 @@ static void run(const char *name, uint32_t preset)
 }
 int main(void)
 {
-    run("PLAITS kit", BR_KIT_PLAITS); run("BRAIDS kit", BR_KIT_BRAIDS); /* 808 and 909 are not allowed on the drum track */
+    run("PLAITS kit", BR_KIT_PLAITS); /* the drum track's one engine */
     return 0;
 }

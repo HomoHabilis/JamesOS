@@ -6,9 +6,8 @@
     python3 tests/run_suite.py --changed [BASE] | --for FILE[,FILE] | --area NAME[,NAME] [--dry-run]
     python3 tests/run_suite.py --record-funcs [--only a,b]
 
-Configurations (tests/host_target.py CONFIGS; the matrix is fm1, fm1-nopoly, smk37,
-smk37-nopoly): product x polyphony (fm1 and smk37 are the device defaults, polyphony on;
--nopoly is tools/build.py --no-polyphony). The interface is always HD. Never touches
+Configurations (tests/host_target.py CONFIGS): fm1 and smk37, the two instrument builds, both with
+polyphony (the builds without it were retired on 29 Nov 2026). The interface is always HD. Never touches
 hardware. Builds the host DSP objects once for the configuration (tools/build_braids_host.sh),
 then runs the runners, --jobs at a time (default: the number of performance cores; --jobs 1 runs
 them one at a time in name order, as before). The shared DSP objects are read-only while the
@@ -81,28 +80,13 @@ NEEDS_ARGS = re.compile(r'the following arguments are required')
 # Declared skips: runner -> [(applies(config), reason)]. The first that applies decides.
 # config is a host_target.Config(target, poly).
 def _fm1(c): return c.target == 'fm1'
-def _no_poly_support(c): return c.target == 'fm1' and not c.poly    # product.h BR_POLY_SUPPORT == 0
 
 
 SMK_ONLY = 'SMK-37 Pro hardware (faders, track arrows, pads, loader map): no FM-1 meaning'
-POLY_RUNNER = ('needs BR_POLY_SUPPORT objects (product.h: SMK-37 always, FM-1 only with polyphony): '
-               'FM-1 runs it in the fm1 configuration')
 SKIP = {
     'run_smk_faders.py': [(_fm1, SMK_ONLY)], 'run_smk_track_arrows.py': [(_fm1, SMK_ONLY)],
     'run_smk37_units.py': [(_fm1, SMK_ONLY)],
-    'run_smk_fader_link.py': [(_fm1, SMK_ONLY)],
-    'run_poly_render.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_poly_scheduler.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_poly_two_cores.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_model_poly_scheduler.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_poly_units.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_poly_ui.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_adaptive_poly_engine.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_home_poly_cue.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_lpg_release_audio.py': [(_no_poly_support, POLY_RUNNER)],
-    'run_plaits_regression.py': [(_no_poly_support,
-                                  'compares the BR_POLY_SUPPORT (compact state) Plaits voice with HEAD: '
-                                  'FM-1 runs it in the fm1 configuration')],
+    'run_smk_fader_link.py': [(_fm1, SMK_ONLY)], 'run_smk_knob_banks.py': [(_fm1, SMK_ONLY)], 'run_smk_home_page.py': [(_fm1, SMK_ONLY)], 'run_smk_chord_mode.py': [(_fm1, SMK_ONLY)],
 }
 
 

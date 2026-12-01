@@ -1,6 +1,4 @@
-/* Experimental adapter: included only after the platform and session code.
- * It is not wired into the application yet; see SAVE-SCREEN-DESIGN.md.
- * SMK-37 Pro device: the project partition is hal/smk37/smk37_flash_map.h's (logical offsets,
+/* SMK-37 Pro device: the project partition is hal/smk37/smk37_flash_map.h's (logical offsets,
  * translated around two occupied sectors by the flash layer); its host build keeps FM-1's. */
 #include "../product.h"
 #include "project_store.h"
@@ -26,7 +24,7 @@ static int br_project_read(void *ctx, uint32_t off, void *dst, uint32_t n)
 static int br_project_erase(void *ctx, uint32_t off)
 {
     uint32_t took; int rc, resumed; (void)ctx;
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     /* Pattern storage owns no proven writable sector yet. Legacy project
      * callbacks must not erase while its authority policy is unqualified. */
     (void)off; return -1;
@@ -40,7 +38,7 @@ static int br_project_erase(void *ctx, uint32_t off)
 static int br_project_program(void *ctx, uint32_t off, const void *src, uint32_t n)
 {
     int rc, resumed; (void)ctx;
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     /* Block every legacy project write, including implicit working saves. */
     (void)off; (void)src; (void)n; return -1;
 #endif

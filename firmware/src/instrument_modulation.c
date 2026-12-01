@@ -5,12 +5,6 @@
 #define BR_MOD_Q15 32767
 /* The exponential rate law needs no division per block (see
  * br_mod_lfo_delta), so the per-part phase-delta cache is off by default. */
-#ifndef BR_MOD_LFO_PHASE_DELTA_CACHE
-#define BR_MOD_LFO_PHASE_DELTA_CACHE 0
-#endif
-#if BR_MOD_LFO_PHASE_DELTA_CACHE != 0 && BR_MOD_LFO_PHASE_DELTA_CACHE != 1
-#error "BR_MOD_LFO_PHASE_DELTA_CACHE must be 0 or 1"
-#endif
 
 typedef struct {
     uint32_t stage, env, release_start, env_pos;
@@ -18,8 +12,13 @@ typedef struct {
     int32_t held[BR_LFOS];
     uint32_t rng, random, note_rng, note_random;
     int32_t previous_osc, previous_mix, global_lfo;
+    int32_t song[2];                     /* SONG A and SONG B, 0..32767, set with global_lfo */
+    uint8_t sync_div[BR_LFOS];           /* 0: the LFO runs at its RATE; 1..16: tempo-synced, division index + 1 */
     uint32_t velocity, note;
     int32_t lfo_rate_mod[BR_LFOS];       /* patched into the LFO RATE inputs (Q8 knob units), taken up a block later */
+#if BR_CAP_WHEELS
+    int32_t lfo_rate_wheel[BR_LFOS];     /* SMK-37 mod wheel's push on an LFO RATE (Q8), set by br_build_effective */
+#endif
 } br_mod_state_t;
 
 enum { BR_MOD_ENV_OFF, BR_MOD_ENV_ATTACK, BR_MOD_ENV_DECAY,
@@ -79,44 +78,6 @@ static uint32_t br_mod_lfo_delta(uint32_t rate_q8, uint32_t frames)
     return (uint32_t)((uint64_t)per_sample_q8 * frames >> 8);
 }
 
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-/* Cache the exact baseline phase delta, not a rounded per-sample substitute.
- * There is one entry per part/LFO. Unusual spans bypass storage so the key
- * remains lossless while normal audio blocks fit in this compact 8-byte entry.
- * A zeroed entry (rate 0, 0 frames, delta 0) is itself correct. */
-typedef struct {
-    uint32_t delta;
-    uint16_t frames;
-    uint16_t rate_q8;
-} br_mod_phase_delta_cache_t;
-static br_mod_phase_delta_cache_t br_mod_phase_delta_cache[BR_PARTS][BR_LFOS];
-
-BR_COLD_SIZE static void br_mod_phase_delta_cache_reset(uint32_t part)
-{
-    if (part < BR_PARTS)
-        memset(br_mod_phase_delta_cache[part], 0,
-               sizeof br_mod_phase_delta_cache[part]);
-}
-
-static uint32_t br_mod_phase_delta(uint32_t part, uint32_t lfo,
-                                   uint32_t rate_q8, uint32_t frames)
-{
-    br_mod_phase_delta_cache_t *entry = 0;
-    uint32_t delta;
-    if (part < BR_PARTS && lfo < BR_LFOS && frames <= 65535u) {
-        entry = &br_mod_phase_delta_cache[part][lfo];
-        if (entry->rate_q8 == rate_q8 && entry->frames == frames)
-            return entry->delta;
-    }
-    delta = br_mod_lfo_delta(rate_q8, frames);
-    if (entry) {
-        entry->delta = delta;
-        entry->frames = (uint16_t)frames;
-        entry->rate_q8 = (uint16_t)rate_q8;
-    }
-    return delta;
-}
-#endif
 
 static uint32_t br_mod_rng(uint32_t *state)
 {
@@ -217,12 +178,23 @@ BR_COLD_SIZE static void br_mod_note_off(br_mod_state_t *s)
     s->env_pos = br_env_pos(s->env);
 }
 
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-static void br_mod_advance(br_mod_state_t *s, const br_mod_config_t *c, uint32_t n,
-                           uint32_t part)
-#else
+/* Tempo-synced LFOs. br_sync_pos_q16 is the position in sixteenth notes (Q16): bars and the place in
+ * the bar while the transport plays, so a given bar always meets the same phase; it runs on at the
+ * tempo when stopped (br_sync_advance, instrument_audio.c). A division is a whole number of
+ * sixteenths: 1/16 ... 16 bars. */
+static uint32_t br_sync_pos_q16;
+BR_AUDIO_API uint32_t br_lfo_sync_sixteenths(uint32_t division)
+{
+    static const uint16_t n16[16] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
+    return n16[division & 15u];
+}
+static uint32_t br_sync_phase(uint32_t division)
+{
+    uint32_t span = br_lfo_sync_sixteenths(division) << 16;      /* at most 2^24 */
+    return (br_sync_pos_q16 % span) * (0xFFFFFFFFu / span);
+}
+
 static void br_mod_advance(br_mod_state_t *s, const br_mod_config_t *c, uint32_t n)
-#endif
 {
     uint32_t j;
     /* Sustain is a stable envelope state with no per-sample update. Skip the
@@ -277,14 +249,16 @@ static void br_mod_advance(br_mod_state_t *s, const br_mod_config_t *c, uint32_t
     for (j = 0; j < BR_LFOS; ++j) {
         /* A patched rate is added to the knob before the exponential law,
          * so +/- equal amounts give equal frequency ratios. */
-        int32_t patched_rate = (int32_t)br_mod_clamp_u7(c->lfo[j].rate) * 256 + s->lfo_rate_mod[j];
+        int32_t patched_rate = (int32_t)br_mod_clamp_u7(c->lfo[j].rate) * 256 + s->lfo_rate_mod[j]
+#if BR_CAP_WHEELS
+            + s->lfo_rate_wheel[j]
+#endif
+            ;
         uint32_t rate_q8 = (uint32_t)(patched_rate < 0 ? 0 : patched_rate > 127 * 256 ? 127 * 256 : patched_rate);
         uint32_t old = s->phase[j];
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-        s->phase[j] += br_mod_phase_delta(part, j, rate_q8, n);
-#else
+        if (s->sync_div[j]) s->phase[j] = br_sync_phase(s->sync_div[j] - 1u);
+        else
         s->phase[j] += br_mod_lfo_delta(rate_q8, n);
-#endif
         if (s->phase[j] < old && c->lfo[j].wave == BR_WAVE_RANDOM)
             s->held[j] = (int32_t)(br_mod_rng(&s->rng) >> 16) - 32768;
     }
@@ -327,6 +301,8 @@ BR_COLD_SIZE static int32_t br_mod_source(const br_mod_state_t *s, uint32_t sour
     case BR_SOURCE_LFO1: return lfo[0];
     case BR_SOURCE_LFO2: return lfo[1];
     case BR_SOURCE_GLOBAL_LFO: return s->global_lfo;
+    case BR_SOURCE_SONG_A: return s->song[0];
+    case BR_SOURCE_SONG_B: return s->song[1];
     /* Source ID 7 remains in saved enum space, but the third LFO was retired.
      * Keep this safe even if a legacy route reaches this helper directly. */
     case BR_SOURCE_LFO3: return 0;
@@ -422,7 +398,7 @@ BR_COLD_SIZE static void br_mod_effective(br_mod_state_t *state, const br_mod_co
     br_mod_u7(&sound->level, amount[BR_TARGET_LEVEL]);
     br_mod_u7(&sound->pan, amount[BR_TARGET_PAN]);
     br_mod_u7(&sound->drive, amount[BR_TARGET_DIST_SEND]);
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     if (br_is_plaits(base->preset)) {
         /* Full-scale modulation spans all model indices around the base;
          * keep the actual sound settings and saved preset unchanged. */

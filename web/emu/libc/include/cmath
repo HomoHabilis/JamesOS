@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#ifndef EMU_CMATH
+#define EMU_CMATH
+#include <math.h>
+namespace std { using ::sqrtf; using ::sqrt; using ::floorf; using ::floor; using ::fabsf; using ::fabs; using ::sinf; using ::cosf; using ::sin; using ::cos; using ::tanf; using ::powf; using ::pow; using ::expf; using ::exp; using ::logf; using ::log;
+inline float abs(float x) { return __builtin_fabsf(x); } inline double abs(double x) { return __builtin_fabs(x); } }
+#endif

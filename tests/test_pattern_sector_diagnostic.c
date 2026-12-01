@@ -13,7 +13,7 @@ static void fm1_uac_diagnostic_snapshot(uint32_t out[19]) { memset(out,0,76u); o
 #define DINGHY_DEVICE_SAVE_TEST 1
 #define BR_SPLIT_AUDIO 1
 #define BR_DIAGNOSTIC_TEST 1
-#define BR_PATTERN_SONG_EXPERIMENT 1
+#define BR_PATTERN_SONG 1
 #define main unused_host_main
 #include "../firmware/src/dinghy.c"
 #undef main

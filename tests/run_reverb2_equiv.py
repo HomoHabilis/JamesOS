@@ -7,7 +7,10 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-FLAGS = ['-std=gnu11', '-O2', '-fwrapv', '-ffp-contract=off', '-fno-fast-math', '-Wall', '-Wno-unused-function', '-DRV2_LINE_STRUCT=1', '-DREF2_LINE_STRUCT=1']
+FLAGS = ['-std=gnu11', '-O2', '-fwrapv', '-ffp-contract=off', '-fno-fast-math', '-Wall', '-Wno-unused-function', '-DRV2_LINE_STRUCT=1', '-DREF2_LINE_STRUCT=1',
+         # The prototype's own level and tail end: the shipped build runs the lines hotter and fades the tail
+         # (RV2_LINE_GAIN, RV2_TAIL_FADE in instrument_reverb2.h); tests/run_global_reverb.py covers those.
+         '-DRV2_LINE_GAIN=1', '-DRV2_TAIL_FADE=0']
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)

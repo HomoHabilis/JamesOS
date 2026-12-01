@@ -8,10 +8,7 @@
  * the contained-CPU1 case already uses), skips the limiter scan when the output is provably zero and the limiter
  * is at rest, and tells the platform wrapper (br_fx_out_zero) to skip the output scale and the <<7 loop on the
  * zero buffer. Written out in instrument_fx.c br_fx_finish_block. */
-#ifndef BR_IDLE_SKIP_STREAM
-#define BR_IDLE_SKIP_STREAM 1
-#endif
-#if BR_IDLE_SKIP_STREAM && defined(FM1_DEVICE) && defined(BR_CPU1_AUDIO)
+#if defined(FM1_DEVICE) && defined(BR_CPU1_AUDIO)
 #define BR_IDLE_SKIP_STREAM_ON 1
 extern volatile uint32_t br_fx_out_zero;
 #define BR_IDLE_OUT_ZERO() (br_fx_out_zero)

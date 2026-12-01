@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Experimental MODEL destination: real modulation, UI and session logic. */
 #define DINGHY_HOST 1
-#define BR_MODEL_MOD_EXPERIMENT 1
+#define BR_MODEL_MOD 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
 #undef main
@@ -31,7 +31,6 @@ int main(void)
     br_mod_effective(&state, &cfg, &base, &fx, 0, &actual, &actual_fx, &pitch);
     assert(!memcmp(&actual, &base, sizeof actual));
     assert(br_mod_target_supported(BR_FIRST_PLAITS, BR_TARGET_MODEL));
-    assert(!br_mod_target_supported(BR_KIT_BRAIDS, BR_TARGET_MODEL));
     assert(!br_mod_target_supported(BR_KIT_PLAITS, BR_TARGET_MODEL));
     br_ui.page = BR_PAGE_LFO; br_ui.screen[BR_PAGE_LFO] = 0u; br_ui.part = 0u;
     assert(br_target_ui_available(BR_TARGET_MODEL) && !strcmp(br_target_ui_name(BR_TARGET_MODEL), "MODEL"));

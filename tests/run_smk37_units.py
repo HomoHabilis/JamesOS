@@ -5,6 +5,7 @@
     test_smk37_loader.c      the loader's write gate against every 4 KiB sector of the SMK-37 map
                              (real firmware/loader/ldr_core.c, mocked transport and flash)
     test_smk37_punch_pads.c  punch-in pad latching (src/smk37/smk37_punch_pads.h)
+    test_smk37_play_save.c   session v21 play-settings packing (src/smk37_play_save.h)
     test_smk37_store_claim.c the store claim of src/platform.c (extracted verbatim) on a simulated flash
 
 Always built for SMK-37 Pro (-DBR_PRODUCT=BR_PRODUCT_ID_SMK37). Include paths cover the
@@ -23,13 +24,14 @@ ROOT = HERE.parent
 INCLUDES = ['-Ifirmware/hal/smk37', '-Ifirmware/hal', '-Ifirmware/src/smk37', '-Ifirmware/src']
 TESTS = [('test_smk37_loader.c', 'SMK-37 loader write gate'),
          ('test_smk37_punch_pads.c', 'SMK-37 punch pads'),
-         ('test_smk37_store_claim.c', 'SMK-37 store claim')]
+         ('test_smk37_store_claim.c', 'SMK-37 store claim'),
+         ('test_smk37_play_save.c', 'SMK-37 play settings packing')]
 
 
 def store_claim_source(tmp):
-    """The real smk37_stock_staging_record and smk37_store_enable from platform.c, for the claim test."""
+    """The real smk37_claim_sector and smk37_store_enable from platform.c, for the claim test."""
     text = (ROOT / 'firmware/src/platform.c').read_text()
-    start = text.index('static int smk37_stock_staging_record(')
+    start = text.index('/* Erase one store sector (logical offset')
     end = text.index('\n}\n', text.index('static int smk37_store_enable(void)')) + 3
     out = Path(tmp) / 'smk37_store_claim_src.h'
     out.write_text(text[start:end])

@@ -1,6 +1,6 @@
 /* Host-only: actual session, pattern-bank and fixed-project codec capacity. */
 #define DINGHY_HOST 1
-#define BR_PATTERN_BANK_EXPERIMENT 1
+#define BR_PATTERN_BANK 1
 #define BR_PATTERN_SNAPSHOT_MONOLITHIC_TEST 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"

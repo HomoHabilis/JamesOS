@@ -15,11 +15,7 @@ static double law_hz(double v) { return 0.02 * pow(1000.0, v / 127.0); }
 
 static void advance(br_mod_state_t *s, const br_mod_config_t *c, uint32_t n, uint32_t part)
 {
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-    br_mod_advance(s, c, n, part);
-#else
     (void)part; br_mod_advance(s, c, n);
-#endif
 }
 
 /* Run LFO 1 (sine) block by block through br_mod_advance and time its upward
@@ -31,9 +27,6 @@ static double measure_hz(uint32_t rate, int32_t rate_patch)
     br_module_defaults(&cfg, &fx);
     cfg.lfo[0].rate = rate; cfg.lfo[0].wave = BR_WAVE_SINE;
     br_mod_init(&st, 1u);
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-    br_mod_phase_delta_cache_reset(0u);
-#endif
     if (rate_patch) {          /* full velocity into the LFO 1 RATE input */
         br_preset_sound(BR_FIRST_PLAITS, &base);
         cfg.route[0] = (br_route_config_t){BR_SOURCE_VELOCITY, BR_TARGET_LFO1_RATE, rate_patch, 1u};
@@ -368,7 +361,6 @@ static void test_global_lfo(void)
     br_master.global_lfo.target = BR_GLOBAL_TARGET_COMP_MIX;
     br_master.global_lfo.depth = 0u;
     br_snapshot_source_compressor(); assert(br_source_compressor.mix == 64u);
-#if BR_FX_GLOBAL_REVERB
     /* Shared reverb uses the captured block's phase, and bounds the expensive redesign rate. */
     br_master.global_lfo.depth = 127u;
     br_master.reverb_size = 64u; br_master.reverb_decay = 64u;
@@ -394,7 +386,6 @@ static void test_global_lfo(void)
 #endif
     assert(!strcmp(br_global_target_label(BR_GLOBAL_TARGET_REVERB_SIZE), "REVERB SIZE"));
     assert(!strcmp(br_global_target_label(BR_GLOBAL_TARGET_REVERB_DECAY), "REVERB DECAY"));
-#endif
     br_master.global_lfo.target = BR_GLOBAL_TARGET_HEAT_TYPE;
     assert(br_capture(&saved)); br_master.global_lfo.target = BR_GLOBAL_TARGET_OFF;
     assert(br_restore(&saved)); assert(br_master.global_lfo.target == BR_GLOBAL_TARGET_HEAT_TYPE);

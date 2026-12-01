@@ -60,21 +60,18 @@ int main(void)
     }
 #endif
     br_part[0].sound.voice_mode = 2u; br_playing = 1u;
+    /* No "POLYPHONY OFF DURING PLAYBACK" cue (owner, 23 Nov 2026): playing shows the ordinary status, no warning. */
     br_message("TEMPORARY STATUS"); br_draw_status(1u);
     red = 0u;
     for (uint32_t i = 216u * 240u; i < 240u * 240u; ++i)
         red += fb[i] == RGB(248, 208, 64);
-    assert(red && !strcmp(br_oct_hint(), "POLYPHONY OFF DURING PLAYBACK"));
-    br_ui.screen[BR_PAGE_HOME] = 2u; br_draw_status(1u); red = 0u;
+    assert(!red && strcmp(br_oct_hint(), "POLYPHONY OFF DURING PLAYBACK"));
+    br_ui.screen[BR_PAGE_HOME] = 2u; fm1_ms += 9000u; br_draw_status(1u); red = 0u;
     for (uint32_t i = 216u * 240u; i < 240u * 240u; ++i)
         red += fb[i] == RGB(248, 208, 64);
-    assert(red && !strcmp(br_oct_hint(), "POLYPHONY OFF DURING PLAYBACK"));
-    fm1_ms += 9000u; br_draw_status(1u); red = 0u;
-    for (uint32_t i = 216u * 240u; i < 240u * 240u; ++i)
-        red += fb[i] == RGB(248, 208, 64);
-    assert(red);
+    assert(!red && strcmp(br_oct_hint(), "POLYPHONY OFF DURING PLAYBACK"));
     br_playing = 0u; br_ui.page = BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX] = 2u;
-    assert(!strcmp(br_oct_hint(), br_build_text()));
+    assert(!strcmp(br_oct_hint(), br_version_text()));
     /* Exercise the real button dispatch: the chord toggles only on HOME 1.
      * On other pages PLAY keeps its transport behavior. */
     for (uint32_t page = 0u; page < 4u; ++page) {

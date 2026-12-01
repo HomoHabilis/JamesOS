@@ -82,7 +82,8 @@ Builds made with `BR_UI_HD=1` draw text from glyph bitmaps in `firmware/src/jame
 Copyright 2018 The Chakra Petch Project Authors. Released under the
 SIL Open Font License 1.1; the source details and the full licence text are in
 [HD-FONT-NOTICE.md](HD-FONT-NOTICE.md), which must accompany any release built with the HD interface. HD is the
-default of `tools/build.py`. 
+default of `tools/build.py`. Standard-interface builds (`BR_UI_HD=0`, such as release 1.0a) contain none of this data; that interface has been
+removed and can no longer be built.
 
 ## M-VAVE FM-1 boot and update resources
 

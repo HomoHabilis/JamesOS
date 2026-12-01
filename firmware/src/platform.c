@@ -1,12 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* SMK-37 Pro (BR_PRODUCT_SMK37, firmware/product.h): JamesOS-K platform, inherited from Dinghy, SLOOP
- * and Felucca. The device branch uses the SMK-37 panel (hal/smk37/smk37_input.h) and the host keeps
- * its simulated panel; no UART (DIN) MIDI, no 396 MHz supply step at boot, its own flash windows
- * (hal/smk37/smk37_flash_map.h), settings magic and identities. The FM-1 description follows. */
-/* Dinghy's platform: everything an FM-1 firmware needs before it can be fun, taken unchanged from
- * SLOOP / Felucca / sloopDX and wired up here. You should not need to touch this file.
- *
- *   boot + boot guard   a firmware that crashes at boot falls back to the USB rescue, then to the ROM
+/* boot + boot guard   a firmware that crashes at boot falls back to the USB rescue, then to the ROM
  *   USB rescue          OCT- held at power-on: no audio, only the updater (the web installer still works)
  *   updater             the M-UPGRADE SysEx path: the web installer / the hub can always reach the FM-1
  *   USB-MIDI            in and out (midi_get, midi_send)
@@ -42,7 +35,7 @@
 #define FM1_RUNTIME_IRQ_PROFILE 0
 #endif
 uint32_t br_engine_pipeline_uncontained_fault_get(void);
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
 #if defined(BR_SPLIT_AUDIO)
 uint32_t br_engine_pipeline_mode_get(void);
 #else
@@ -209,6 +202,10 @@ static uint32_t platform_audio_render_half(int32_t *out, uint32_t frames)
 enum { BTN_OCT_DOWN = 0, BTN_OCT_UP = 1, BTN_FX = 2, BTN_SEL = 3, BTN_ENV = 4, BTN_LFO = 5, BTN_EDIT = 6,
        BTN_GLO = 7, BTN_HOME = 8, BTN_SAVE = 9, BTN_ARP = 10, BTN_SEQ = 11, BTN_PLAY = 12, BTN_REC = 13 };
 enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB3 = 4, ENC_KNOB4 = 5, ENC_PRESETS = 6 };
+#if BR_PRODUCT_SMK37
+/* SMK-37: K1..K4 are always the HOME main knobs of the selected track; the page's knobs are K5..K8 = ENC_KNOB1..4. */
+enum { ENC_HOME1 = 8, ENC_HOME2 = 9, ENC_HOME3 = 10, ENC_HOME4 = 11 };
+#endif
 #define KEY_LED(k) (14u + (k))
 #include "ui_timing_diag.h"                     /* diagnostic builds only (BR_UI_TIMING_DIAG); else nothing */
 
@@ -261,6 +258,8 @@ void fm1_screen_restore(void);
 #include "fm1_cpu1_worker.h"
 #include "fm1_cpu1_worker_target_hw.h"
 #include "fm1_vendor360_target.h"
+#include "start_note.h"
+typedef char fm1_start_note_regs_match[(FM1_VP_COUNT == FM1_START_NOTE_REGS) ? 1 : -1];
 #if BR_PRODUCT_SMK37 && defined(FM1_DEVICE) && defined(BR_CLOCK_PROBE) && BR_CLOCK_PROBE
 #include "fm1_clock_probe.h"
 #endif
@@ -281,6 +280,9 @@ void fm1_screen_restore(void);
 #include "fm1_adc.h"
 #endif
 #include "bootguard.h"
+
+/* Why this start went the way it did (every build; diagnostic 0xB1 and the rescue screen). */
+volatile fm1_start_note_t fm1_start_note;
 
 /* status, timeouts, CON0, CON5, CON6, CON9 from this boot */
 #if !defined(FM1_DEVELOPMENT_DIAGNOSTICS) || FM1_DEVELOPMENT_DIAGNOSTICS
@@ -510,8 +512,11 @@ static int32_t fm1_battery_level(void) { return fm1_battery_bars(&fm1_battery, f
 #define JAMESOS_K_USB 1                         /* USB product string "JamesOS-K" (usb.c) */
 #endif
 #define FM1_MIDI_TIMESTAMP() fm1_ticks()
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
 #define FM1_MIDI_GENERATION() br_midi_clock_generation
+#endif
+#ifndef BR_CAP_JCP
+#define BR_CAP_JCP 1                           /* JamesOS Control Protocol; also seen by ota.c below */
 #endif
 #include "usb.c"
 #if BR_CAP_DIN_MIDI
@@ -524,19 +529,21 @@ static int32_t fm1_battery_level(void) { return fm1_battery_bars(&fm1_battery, f
 #define SETTINGS_AT SMK37_SETTINGS_LO
 #define FL_RANGE_OK(off, n) SMK37_APP_WRITE_OK(off, n)
 #else
-/* ---- flash: read anywhere; erase / program only the update's staging area and the settings sector */
 #define SETTINGS_AT 0x000FC000u                 /* one 4 KiB sector of Felucca's globals area */
 #define FL_RANGE_OK(off, n) (FL_IN(off, n, FL_OTA_LO, FL_OTA_HI) || FL_IN(off, n, SETTINGS_AT, SETTINGS_AT + 0x1000u) || FL_IN(off, n, 0x97000u, 0xB1000u))
 #endif
 #include "fm1_flash.h"
 #include "fm1_cpu1_cache_start.h"
+#if FM1_MBOOT_RUNTIME_396
+#include "fm1_mboot_start.h"
+#endif
 #if BR_PRODUCT_SMK37
 static uint8_t flash_ok, ota_flash_ok;          /* storage claimed; flash chip known (updates, rescue) */
 static uint8_t smk37_official_cleanup;          /* this boot erased a staged official loader (probe 0x9C word 0) */
 #else
 static uint8_t flash_ok;
 #endif
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 /* Persists past a released worker fence if transaction completion faults. */
 static volatile uint32_t br_ps_project_quarantine;
 #endif
@@ -572,54 +579,49 @@ static int st_read(uint32_t off, void *dst, uint32_t n)
 }
 
 #if BR_PRODUCT_SMK37
-/* The stock firmware stages the vendor update loader at the owner sector: a record that names its own
- * address, then "LOADER.BIN" (observed on MKE-P37 004 after a from-stock install). Once that update has
- * finished the record is spent, so it is the one non-erased content the claim may erase. */
-static int smk37_stock_staging_record(const uint8_t *p)
+/* Erase one store sector (logical offset; project sectors are translated) unless it is already erased,
+ * then check that it reads erased. 0 = erased, nonzero = failure. */
+static int smk37_claim_sector(uint32_t off)
 {
-    static const uint8_t name[] = "LOADER.BIN";
-    uint32_t i, at = (uint32_t)p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 | (uint32_t)p[7] << 24;
-    if (at != SMK37_STORE_OWNER) return 0;
-    for (i = 0; i < sizeof name; ++i)
-        if (p[16u + i] != name[i]) return 0;
-    return 1;
+    uint8_t page[256];
+    uint32_t at, i, dirty = 0u, took;
+    int rc;
+    for (at = off; at < off + SMK37_FLASH_SECTOR && !dirty; at += sizeof page) {
+        if (st_read(at, page, sizeof page)) return -1;
+        for (i = 0; i < sizeof page; ++i) dirty |= page[i] != 0xffu;
+    }
+    fm1_wdt_feed();
+    if (!dirty) return 0;
+    if (flash_worker_park()) return -1;
+    rc = fl_erase4k(off, &took);                    /* fl_erase4k translates project offsets itself */
+    if (flash_worker_resume() || rc) return -1;
+    for (at = off; at < off + SMK37_FLASH_SECTOR; at += sizeof page) {
+        if (st_read(at, page, sizeof page)) return -1;
+        for (i = 0; i < sizeof page; ++i)
+            if (page[i] != 0xffu) return -1;
+    }
+    return 0;
 }
 
-/* Claim only erased space. An existing stock or third-party store stays
- * readable in its own firmware; JamesOS-K never reclaims it implicitly.
- * The one exception is a spent stock update record in the owner sector. */
+/* Claim the store once, on a keyboard without the owner tag. Every stock SMK-37 family firmware keeps
+ * its own settings storage (VM) over all of the JamesOS-K store: 0x9B000 (V004), 0x9C000 (V015) or
+ * 0x9D000 (V016) up to 0xC0000. So on an unclaimed keyboard any data in the project, settings and owner
+ * sectors is stock settings data (or the stock update record in the owner sector); it is erased, then the
+ * tag is written. The two physical sectors the project translation skips (0xAB000, 0xAF000) are never
+ * touched, nor the update area or anything from 0xC0000 up. A claimed store is never erased here. */
 static int smk37_store_enable(void)
 {
     const uint8_t tag[] = "JamesOS-K store 1";
-    uint8_t page[256];
-    uint32_t off, i, staging, took;
+    uint8_t page[32];
+    uint32_t off, i;
     int rc;
-    if (!ota_flash_ok || st_read(SMK37_STORE_OWNER, page, 32u)) return 0;
+    if (!ota_flash_ok || st_read(SMK37_STORE_OWNER, page, sizeof tag)) return 0;
     for (i = 0; i < sizeof tag && page[i] == tag[i]; ++i) {}
     if (i == sizeof tag) return 1;
-    staging = smk37_stock_staging_record(page);
-    for (off = SMK37_PROJECT_LO; off < SMK37_PROJECT_HI; off += sizeof page) {
-        if (st_read(off, page, sizeof page)) return 0;
-        for (i = 0; i < sizeof page; ++i)
-            if (page[i] != 0xffu) return 0;
-        fm1_wdt_feed();
-    }
-    for (off = SMK37_SETTINGS_LO; off < (staging ? SMK37_STORE_OWNER : SMK37_STORE_HI); off += sizeof page) {
-        if (st_read(off, page, sizeof page)) return 0;
-        for (i = 0; i < sizeof page; ++i)
-            if (page[i] != 0xffu) return 0;
-        fm1_wdt_feed();
-    }
-    if (staging) {
-        if (flash_worker_park()) return 0;
-        rc = fl_erase4k(SMK37_STORE_OWNER, &took);
-        if (flash_worker_resume() || rc) return 0;
-        for (off = SMK37_STORE_OWNER; off < SMK37_STORE_HI; off += sizeof page) {
-            if (st_read(off, page, sizeof page)) return 0;
-            for (i = 0; i < sizeof page; ++i)
-                if (page[i] != 0xffu) return 0;
-        }
-    }
+    for (off = SMK37_PROJECT_LO; off < SMK37_PROJECT_HI; off += SMK37_FLASH_SECTOR)
+        if (smk37_claim_sector(off)) return 0;
+    for (off = SMK37_SETTINGS_LO; off < SMK37_STORE_HI; off += SMK37_FLASH_SECTOR)
+        if (smk37_claim_sector(off)) return 0;
     if (flash_worker_park()) return 0;
     rc = fl_write(SMK37_STORE_OWNER, tag, sizeof tag);
     if (flash_worker_resume() || rc) return 0;
@@ -632,7 +634,7 @@ static int smk37_store_enable(void)
 
 static int flash_worker_park(void)
 {
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     /* The outer project transaction owns the park and must be the only
      * reader/writer until its token-fenced release. */
     if (br_ps_project_quarantine || fm1_cpu1_worker_project_fence_held()) return -9;
@@ -646,7 +648,7 @@ static int flash_worker_park(void)
 }
 static int flash_worker_resume(void)
 {
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     /* Only the project transaction may authorize/resume its parked worker. */
     if (br_ps_project_quarantine || fm1_cpu1_worker_project_fence_held()) return -9;
 #endif
@@ -759,6 +761,10 @@ static int fm1_rescue_command(uint32_t cmd, const uint8_t *body, uint32_t n,
     if (cmd == 0xafu || cmd == 0xb0u)
         return fm1_vendor360_diag_command(cmd,body,n,reply,reply_n);
 #endif
+    if (cmd == 0xb1u && !n) {               /* why the rescue: start_note.h */
+        fm1_start_note_pack(&fm1_start_note, reply);
+        *reply_n = FM1_START_NOTE_BYTES; return 1;
+    }
     if (cmd == 0xa2u && !n) {
         reply[0] = 'R'; reply[1] = '4'; reply[2] = '3'; reply[3] = '4';
         reply[4] = flash_ok; *reply_n = 5u; return 1;
@@ -913,7 +919,7 @@ uint32_t crc32(const uint8_t *p, uint32_t n)
     }
     return ~c;
 }
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 /* Startup settings scratch may be lent only to an exclusive stopped project
  * transaction. Guard both directions so settings_load cannot race a loan. */
 static uint8_t br_ps_settings_scratch[SETTINGS_CAPACITY] __attribute__((section(".pool"), aligned(4)));
@@ -924,16 +930,18 @@ static int br_ps_settings_scratch_acquire(int (*exclusive)(void *),void *ctx,voi
     br_ps_settings_scratch_lent=1; *out=br_ps_settings_scratch; *n=sizeof br_ps_settings_scratch; return 1;
 }
 static void br_ps_settings_scratch_release(void) { br_ps_settings_scratch_lent=0; }
+#else
+static uint8_t br_settings_buf[SETTINGS_CAPACITY] __attribute__((section(".pool"), aligned(4)));
 #endif
-static int settings_load(void *p, uint32_t n)   /* 0: loaded; else p is untouched */
+static __attribute__((unused)) int settings_load(void *p, uint32_t n)   /* 0: loaded; else p is untouched */
 {
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     uint8_t *buf=br_ps_settings_scratch;
     if(br_ps_settings_scratch_lent || br_ps_settings_scratch_busy) return -1;
     br_ps_settings_scratch_busy=1;
 #define BR_SETTINGS_LOAD_RETURN(v) do { br_ps_settings_scratch_busy=0; return (v); } while(0)
 #else
-    static uint8_t buf[SETTINGS_CAPACITY] __attribute__((section(".pool"), aligned(4)));
+    uint8_t *buf=br_settings_buf;
 #define BR_SETTINGS_LOAD_RETURN(v) return (v)
 #endif
     uint32_t h[3], actual_crc;
@@ -966,9 +974,71 @@ static int settings_save(const void *p, uint32_t n)
     return flash_worker_resume() ? -9 : rc;
 }
 
+/* Two-part record: a then b are one CRC'd payload. The same scratch and guards as settings_load. */
+static __attribute__((unused)) int settings_save_parts(const void *a, uint32_t an, const void *b, uint32_t bn)
+{
+    uint32_t h[3] = {SETTINGS_MAGIC, an + bn, 0}, took;
+    int rc;
+    uint8_t *buf;
+    if (!flash_ok || an > SETTINGS_CAPACITY || bn > SETTINGS_CAPACITY - an)
+        return -1;
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
+    if (br_ps_settings_scratch_lent || br_ps_settings_scratch_busy) return -1;
+    buf = br_ps_settings_scratch;
+    br_ps_settings_scratch_busy = 1;
+#else
+    buf = br_settings_buf;
+#endif
+    memcpy(buf, a, an);
+    memcpy(buf + an, b, bn);
+    h[2] = FL_FAR(crc32)(buf, an + bn);
+    if (flash_worker_park()) rc = -9;
+    else if ((rc = fl_erase4k(SETTINGS_AT, &took)) != 0 || (rc = fl_write(SETTINGS_AT + sizeof h, buf, an + bn)) != 0)
+        rc = flash_worker_resume() ? -9 : rc;
+    else {
+        rc = fl_write(SETTINGS_AT, (const uint8_t *)h, sizeof h);   /* the header last: a cut save stays invalid */
+        rc = flash_worker_resume() ? -9 : rc;
+    }
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
+    br_ps_settings_scratch_busy = 0;
+#endif
+    return rc;
+}
+/* 0: loaded; a is the first an bytes, and *b_got is 0 (b untouched) or bn when the record carries b too. */
+static __attribute__((unused)) int settings_load_parts(void *a, uint32_t an, void *b, uint32_t bn, uint32_t *b_got)
+{
+    uint32_t h[3], actual_crc, n;
+    int rc = -1;
+    uint8_t *buf;
+    if (!flash_ok || an > SETTINGS_CAPACITY || bn > SETTINGS_CAPACITY - an) return -1;
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
+    if (br_ps_settings_scratch_lent || br_ps_settings_scratch_busy) return -1;
+    buf = br_ps_settings_scratch;
+    br_ps_settings_scratch_busy = 1;
+#else
+    buf = br_settings_buf;
+#endif
+    if (!st_read(SETTINGS_AT, h, sizeof h) && h[0] == SETTINGS_MAGIC && (h[1] == an || h[1] == an + bn)) {
+        n = h[1];
+        if (!st_read(SETTINGS_AT + sizeof h, buf, n) && !flash_worker_park()) {
+            actual_crc = FL_FAR(crc32)(buf, n);
+            if (!flash_worker_resume() && actual_crc == h[2]) {
+                memcpy(a, buf, an);
+                if (n > an) memcpy(b, buf + an, bn);
+                if (b_got) *b_got = n > an ? bn : 0u;
+                rc = 0;
+            }
+        }
+    }
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
+    br_ps_settings_scratch_busy = 0;
+#endif
+    return rc;
+}
+
 /* ---- MIDI over USB: 4-byte USB-MIDI packets, cable 0 */
 static uint32_t midi_last_timestamp;
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
 static uint32_t midi_last_generation;
 #endif
 static int midi_get(uint8_t *st, uint8_t *d1, uint8_t *d2)   /* 1: a message (status, data 1, data 2) */
@@ -978,7 +1048,7 @@ static int midi_get(uint8_t *st, uint8_t *d1, uint8_t *d2)   /* 1: a message (st
         return 0;
     pk = midi_in_q[mi_r % MQ];
     midi_last_timestamp = midi_in_time_q[mi_r % MQ];
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
     midi_last_generation = midi_in_generation_q[mi_r % MQ];
 #endif
     mi_r++;
@@ -1406,7 +1476,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             /* A failed CPU1 reset confirmation leaves an output buffer owned
              * by an unknown core. Stop all further buffer access until reboot. */
             if (br_engine_pipeline_uncontained_fault_get()) {
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
                 if (br_midi_clock_enabled) br_engine_clock_dma_invalid();
 #endif
                 fm1_audio_ack_half();
@@ -1433,7 +1503,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         half = fm1_audio_free_half();
         if (fm1_audio_late_resync_active) {
             if (half == fm1_audio_late_resync_baseline) {
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
                 if (br_midi_clock_enabled) br_engine_clock_dma_invalid();
 #endif
                 ++fm1_audio_late_resync_skips;
@@ -1443,7 +1513,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             }
             fm1_audio_late_resync_active = 0u;
         }
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
         if (br_midi_clock_enabled) {
             if (br_engine_pipeline_mode_get()) br_engine_clock_dma_invalid();
             else
@@ -1461,7 +1531,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         br_engine_pipeline_source_deadline_set(
             render_start + BR_AUDIO_PIPELINE_SOURCE_BUDGET_TICKS);
         render_result = platform_audio_render_half(o, HALF_FRAMES);
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
         if (br_midi_clock_enabled && render_result != FM1_AUDIO_RENDER_OK) br_engine_clock_dma_invalid();
 #endif
         if (render_result == FM1_AUDIO_RENDER_UNCONTAINED) {
@@ -1583,11 +1653,19 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
 extern void isr_alnk0(void);
 
 /* ---- the main loop's duties: watchdog, USB, the installer's update request, the MASTER knob */
-#if BR_CAP_POLY && defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 static int br_poly_before_update(void);      /* polyphony (SMK-37 Pro): voices quiet before an update */
 #endif
 #if BR_CAP_READER
 static int br_reader_frame(const uint8_t *p, uint32_t n);   /* instrument_reader.h */
+#endif
+#ifndef BR_CAP_JCP
+#define BR_CAP_JCP 1                           /* JamesOS Control Protocol (test branch) */
+#endif
+#if BR_CAP_JCP
+static int br_jcp_frame(const uint8_t *p, uint32_t n);      /* instrument_jcp.h */
+static void br_jcp_watch(void);
+static void br_jcp_quiet(void);
 #endif
 static uint32_t ota_screen_until;          /* when the update notice gives way to the instrument */
 static void platform_poll(void)
@@ -1607,13 +1685,21 @@ static void platform_poll(void)
         if (ota_frame_get(&p, &n) && br_reader_frame(p, n)) ota_frame_done();
     }
 #endif
+#if BR_CAP_JCP
+    {   /* a JCP frame is taken before the updater looks at it, like the screen reader's */
+        const uint8_t *p;
+        uint32_t n;
+        if (ota_frame_get(&p, &n) && !br_jcp_frame(p, n)) br_jcp_quiet();     /* a JCP frame releases the buffer itself; an updater frame: no notices beside it */
+        br_jcp_watch();
+    }
+#endif
     ota_service();
     if (ota_screen_until && (int32_t)(fm1_ms - ota_screen_until) >= 0) {
         ota_screen_until = 0u;                  /* the refused or failed update's notice has been seen */
         fm1_screen_restore();
     }
     if (usb.ota_req) {
-#if BR_CAP_POLY && defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
         if (!br_poly_before_update()) return;
 #endif
         usb.ota_req = 0;
@@ -1644,7 +1730,7 @@ static void platform_poll(void)
 #endif
     }
     if (usb.uboot_req) {
-#if BR_CAP_POLY && defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
         if (!br_poly_before_update()) return;
 #endif
         if (flash_worker_park()) return;          /* never leave XIP with the worker running */
@@ -2243,6 +2329,11 @@ void fm1_cstart(void)
     fm1_p33_checked_t extra_ctx, reset_ctx, wdt_ctx, early_ctx;
 #if BR_CAP_SUPPLY396
     uint32_t vp_executed,vp_rescue,vp_rc,prior_errors,next_boot_id,vp_sequence,early_clock[8];
+    uint32_t vp_step,vp_clock_ok;
+#if FM1_MBOOT_RUNTIME_396
+    uint32_t transition_writes = 0;
+#endif
+    fm1_vp_sample_t vp_seen;
     fm1_vp_target_t vp_target;
     fm1_vp_io_t vp_io;
     fm1_vp_report_t vp_report;
@@ -2255,7 +2346,9 @@ void fm1_cstart(void)
 #endif
     fm1_fault_ram_code_barrier();
 #if BR_CAP_SUPPLY396
-    vp_executed=0u;vp_rescue=0u;
+    vp_executed=0u;vp_rescue=0u;vp_step=FM1_START_STEP_NONE;vp_clock_ok=0xffu;
+    for(early_p33_i=0u;early_p33_i<FM1_VP_COUNT;early_p33_i++)vp_seen.raw[early_p33_i]=FM1_VP_UNKNOWN;
+    vp_report.status=FM1_VP_UNKNOWN;vp_report.last_step=vp_report.write_count=FM1_VP_UNKNOWN;
 #endif
     extra_ctx.timeouts=0u;reset_ctx.timeouts=0u;wdt_ctx.timeouts=0u;early_ctx.timeouts=0u;
     fm1_p33_timeouts=0u;
@@ -2311,18 +2404,25 @@ void fm1_cstart(void)
     if(boot_mode==BOOT_NORMAL) {
         fm1_vp_target_init(&vp_target);
         fm1_vp_target_set_reset_profile(&vp_target,p3,rst_src);
+        prior_errors=reset_ctx.timeouts || wdt_ctx.timeouts || extra_ctx.timeouts ||
+            early_ctx.timeouts || fm1_p33_timeouts ||
+            extra_entry.timeouts==FM1_POWER_READ_UNKNOWN;
         if(fm1_vpd_requires_recovery(fm1_vpd_attempts)) {
             if(!fm1_vp_target_timer(&vp_target))for(;;) { }
-            vp_rescue=1u;
-#if BR_PRODUCT_SMK37
-        } else if(!fm1_vp_target_preflight(&vp_target)) {
-            /* Not the qualified 396 entry state (for example the stock 360 MHz boot area):
-             * nothing is written and nothing is recorded; the boot area's supply stays. */
+            vp_rescue=1u;vp_step=FM1_START_STEP_UNFINISHED;
+        } else if((vp_rc=prior_errors ? FM1_VP_PREVIOUS_TIMEOUT :
+                   fm1_vp_target_entry_check(&vp_target,&vp_seen))!=FM1_VP_OK
+#if FM1_MBOOT_RUNTIME_396
+                   && !(vp_rc == FM1_VP_INELIGIBLE && fm1_mboot_clock_is_360())
 #endif
+                  ) {
+            /* Both products, one path: the step runs on every normal start. A refused clock profile or regulator mode writes nothing,
+             * records no attempt and enters rescue with its reason on screen (start_note.h). */
+            vp_clock_ok=(uint32_t)fm1_vp_target_clock_ok();
+            vp_report.status=vp_rc;vp_report.last_step=vp_report.write_count=0u;
+            if(!fm1_vp_target_timer(&vp_target))for(;;) { }
+            vp_rescue=1u;vp_step=FM1_START_STEP_FAILED;
         } else {
-            prior_errors=reset_ctx.timeouts || wdt_ctx.timeouts || extra_ctx.timeouts ||
-                early_ctx.timeouts || fm1_p33_timeouts ||
-                extra_entry.timeouts==FM1_POWER_READ_UNKNOWN;
             next_boot_id=1u;
             if(fm1_foreground_journal_header_valid(&previous_journal)) {
                 next_boot_id=previous_journal.boot_id+1u;
@@ -2331,20 +2431,37 @@ void fm1_cstart(void)
             fm1_clock_snapshot(early_clock);
             vp_attempt=fm1_vpd_attempt_begin(fm1_vpd_attempts,next_boot_id,p3,rst_src,
                                             prior_errors,early_clock[3]&0x0fu,&extra_entry,&vp_sequence);
+            vp_clock_ok=(uint32_t)fm1_vp_target_clock_ok();
             if(!fm1_vpd_attempt_matches(vp_attempt,vp_sequence,next_boot_id,p3,rst_src,prior_errors,
                                         early_clock[3]&0x0fu,&extra_entry)) {
                 if(!fm1_vp_target_timer(&vp_target))for(;;) { }
-                vp_rescue=1u;
+                vp_rescue=1u;vp_step=FM1_START_STEP_UNRECORDED;
             } else {
                 vp_io=fm1_vp_target_ops(&vp_target);
                 fm1_vp_target_mask_irqs();
-                vp_rc=fm1_vp_run(&vp_io,prior_errors,&vp_report);
-                fm1_vpd_attempt_finish(fm1_vpd_attempts,vp_attempt,vp_rc);
-                vp_executed=1u;
+#if FM1_MBOOT_RUNTIME_396
+                vp_rc = fm1_mboot_before_supply(&vp_io, early_clock[3] & 0xffu, &transition_writes);
+                vp_clock_ok = (uint32_t)fm1_vp_target_clock_ok();
+                if (vp_rc != FM1_VP_OK) {
+                    vp_report.status = vp_rc;
+                    vp_report.last_step = 0u;
+                    vp_report.write_count = transition_writes;
+                } else
+#endif
+                {
+                    vp_rc=fm1_vp_run(&vp_io,prior_errors,&vp_report);
+                    vp_executed=1u;vp_step=FM1_START_STEP_RAN;
+                    for(early_p33_i=0u;early_p33_i<FM1_VP_COUNT;early_p33_i++)vp_seen.raw[early_p33_i]=vp_report.before.raw[early_p33_i];
+                }
+                uint32_t journal_writes = vp_report.write_count;
+#if FM1_MBOOT_RUNTIME_396
+                if (vp_executed) journal_writes += transition_writes;
+#endif
+                fm1_vpd_attempt_finish(fm1_vpd_attempts,vp_attempt,vp_rc,journal_writes);
                 if(!fm1_cpu1_worker_hw_reset_held())for(;;) { }
-                if(vp_rc!=FM1_VP_OK || !fm1_vpd_completion_valid(fm1_vpd_attempts,vp_attempt,vp_rc)) {
+                if(vp_rc!=FM1_VP_OK || !fm1_vpd_completion_valid(fm1_vpd_attempts,vp_attempt,vp_rc,journal_writes)) {
                     if(!fm1_vp_target_timer(&vp_target))for(;;) { }
-                    vp_rescue=1u;
+                    vp_rescue=1u;vp_step=FM1_START_STEP_FAILED;
                 }
             }
         }
@@ -2372,7 +2489,15 @@ void fm1_cstart(void)
         for (;;) { }
     for (d = _bss_start; d < _bss_end; d++) *d = 0;
     for (d = _pool_start; d < _pool_end; d++) *d = 0;
-    for (s = _data_load, d = _data_start; d < _data_end; s++, d++) *d = *s;
+    s = _data_load; d = _data_start;
+#if FM1_MBOOT_RUNTIME_396
+    /* The startup-only leaf is dead now. Skip its .data prefix even in
+     * rescue, where the prior guard may have forbidden writes to it. */
+    extern uint32_t _mboot_clock_end[];
+    s += ((uintptr_t)_mboot_clock_end - (uintptr_t)_data_start) / sizeof(*s);
+    d = _mboot_clock_end;
+#endif
+    for (; d < _data_end; s++, d++) *d = *s;
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++) *d = *s;
     for (s = _ra_load, d = _ra_start; d < _ra_end; s++, d++) *d = *s;
 #if !defined(FM1_DEVELOPMENT_DIAGNOSTICS) || FM1_DEVELOPMENT_DIAGNOSTICS
@@ -2394,7 +2519,15 @@ void fm1_cstart(void)
 #endif
 #endif
 #if BR_CAP_SUPPLY396
+    fm1_start_note_fill(&fm1_start_note,vp_step,p3,rst_src,vp_seen.raw,vp_clock_ok,
+                        vp_report.status,vp_report.last_step,vp_report.write_count);
+#else
+    fm1_start_note_fill(&fm1_start_note,FM1_START_STEP_NONE,p3,rst_src,0,0xffu,
+                        0xffu,0xffu,0xffu);
+#endif
+#if BR_CAP_SUPPLY396
     if(vp_rescue) {
+        fm1_start_note.rescue=FM1_START_RESCUE_POWER;
         fm1_boot.p3_rst=(uint8_t)p3;fm1_boot.rst_src=rst_src;fm1_boot.wdt_con=wdt_con;
         fm1_foreground_journal_begin(&previous_journal,previous_journal_mask);
         recovery_main();for(;;) { }
@@ -2464,8 +2597,14 @@ void fm1_cstart(void)
      * Leave panel initialization and flash cleanup until after rescue entry. */
     fm1_lcd_enable_backlight();
 #endif
-    if (boot_mode == BOOT_RECOVERY || recovery_key())
+    if (boot_mode == BOOT_RECOVERY) {
+        fm1_start_note.rescue = FM1_START_RESCUE_STARTS;
+        recovery_main();                        /* the start failed twice: the USB rescue */
+    }
+    if (recovery_key()) {
+        fm1_start_note.rescue = FM1_START_RESCUE_KEY;
         recovery_main();                        /* OCT- at power-on: the USB rescue */
+    }
 #if BR_PRODUCT_SMK37
     if (ota_flash_ok) smk37_official_cleanup = (uint8_t)ota_boot_cleanup_official();
     flash_ok = (uint8_t)smk37_store_enable();
@@ -2478,6 +2617,7 @@ void fm1_cstart(void)
     }
     ota_boot_cleanup();
 #endif
+    fm1_start_note.storage = flash_ok ? FM1_START_STORAGE_OK : FM1_START_STORAGE_NONE;
     lcd_init();
     lcd_fill(0, 0, 240, 240, C_BLACK);
     fm1_input_init();

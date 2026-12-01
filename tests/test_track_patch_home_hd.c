@@ -9,6 +9,9 @@ int main(void)
     br_session_t saved;
     br_app_init(); host_after_intro();
     br_ui.part=0; br_ui.page=BR_PAGE_HOME; br_ui.screen[BR_PAGE_HOME]=0;
+#if BR_PRODUCT_SMK37
+    br_buttons(1u<<BTN_HOME); HD_CHECK(br_ui.screen[BR_PAGE_HOME]==4u,"HOME settings second");
+#endif
     br_buttons(1u<<BTN_HOME); HD_CHECK(br_ui.screen[BR_PAGE_HOME]==1u,"HOME filter second");
     br_buttons(1u<<BTN_HOME); HD_CHECK(br_ui.screen[BR_PAGE_HOME]==0u,"HOME normal pages wrap");
     br_open_home_settings(); HD_CHECK(br_ui.screen[BR_PAGE_HOME]==2u,"HOME deep menu starts at mod depths");
@@ -78,12 +81,14 @@ int main(void)
     br_open_home_settings(); HD_CHECK(br_ui.screen[BR_PAGE_HOME]==0u,"HOME long press returns to sound");
 #endif
 #if BR_PRODUCT_SMK37
-    /* SMK-37: EDIT has no KIT LEVEL; FADER BANK opens it and EDIT leaves it for PATCH 1. */
-    br_buttons(1u<<BTN_EDIT); HD_CHECK(br_ui.screen[BR_PAGE_ROUTE]==0u && !br_gate_page(),"EDIT enters patch 1");
-    br_buttons(1u<<BTN_EDIT); HD_CHECK(br_ui.screen[BR_PAGE_ROUTE]==1u,"EDIT enters patch 2");
-    br_buttons(1u<<BTN_EDIT); HD_CHECK(br_ui.screen[BR_PAGE_ROUTE]==0u,"EDIT cycles without MOD DEPTHS or KIT LEVEL");
+    /* SMK-37: the patch pages follow the LFOs on SCALE; CHORD opens nothing; FADER BANK opens KIT LEVEL. */
+    br_buttons(1u<<BTN_EDIT); HD_CHECK(br_ui.page==BR_PAGE_HOME,"CHORD opens nothing");
+    br_ui.page=BR_PAGE_LFO; br_ui.screen[BR_PAGE_LFO]=BR_LFOS;
+    br_buttons(1u<<BTN_LFO); HD_CHECK(br_ui.page==BR_PAGE_ROUTE && br_ui.screen[BR_PAGE_ROUTE]==0u && !br_gate_page(),"SCALE enters patch 1 after the global LFO");
+    br_buttons(1u<<BTN_LFO); HD_CHECK(br_ui.page==BR_PAGE_ROUTE && br_ui.screen[BR_PAGE_ROUTE]==1u,"SCALE enters patch 2");
+    br_buttons(1u<<BTN_LFO); HD_CHECK(br_ui.page==BR_PAGE_LFO && br_ui.screen[BR_PAGE_LFO]==0u,"SCALE leaves patch 2 for LFO 1");
     br_smk_fader_bank_select(1u); HD_CHECK(br_gate_page(),"FADER BANK enters kit level");
-    br_buttons(1u<<BTN_EDIT); HD_CHECK(br_ui.screen[BR_PAGE_ROUTE]==0u,"EDIT leaves kit level for patch 1");
+    br_buttons(1u<<BTN_EDIT); HD_CHECK(br_gate_page(),"CHORD leaves kit level alone");
 #else
     br_buttons(1u<<BTN_EDIT); HD_CHECK(br_gate_page(),"EDIT enters kit level");
     br_buttons(1u<<BTN_EDIT); HD_CHECK(br_ui.screen[BR_PAGE_ROUTE]==0u,"EDIT enters patch 1");

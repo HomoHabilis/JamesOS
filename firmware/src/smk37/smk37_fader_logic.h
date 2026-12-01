@@ -34,11 +34,11 @@ enum { SMK_CHORD_IDLE, SMK_CHORD_PENDING, SMK_CHORD_DONE };
 enum { SMK_CHORD_TOGGLE = 1u, SMK_CHORD_REPEAT_PRESS = 2u, SMK_CHORD_SCALE_PRESS = 4u,
        SMK_CHORD_REPEAT_UNDO = 8u };
 #define SMK_CHORD_MS 800u
-typedef struct { uint32_t start; uint8_t state, scale, repeat, undo; } smk_chord_t;
+typedef struct { uint32_t start; uint8_t state, scale, repeat, undo; } smk_link_chord_t;
 /* repeat_pressed: a NOTE REPEAT press edge now; scale_held_back: the input layer held a SCALE press
  * back (NOTE REPEAT was down). Returns SMK_CHORD_*: REPEAT_PRESS = act on a NOTE REPEAT press now,
  * SCALE_PRESS = deliver the held-back SCALE press now. */
-static inline uint32_t smk_chord_step(smk_chord_t *c, uint32_t repeat_pressed, uint32_t scale_held_back,
+static inline uint32_t smk_link_chord_step(smk_link_chord_t *c, uint32_t repeat_pressed, uint32_t scale_held_back,
                                       uint32_t repeat_held, uint32_t scale_held, uint32_t now)
 {
     uint32_t out = 0u;
@@ -122,10 +122,10 @@ static uint32_t br_smk_repeat_press(smk_retrig_t *r, uint32_t blocked)
 }
 
 /* One panel tick of the chord. Returns 1 when a NOTE REPEAT press is to act now. */
-static uint32_t br_smk_link_chord(smk_chord_t *c, uint32_t repeat_pressed, uint8_t *scale_held_back,
+static uint32_t br_smk_link_chord(smk_link_chord_t *c, uint32_t repeat_pressed, uint8_t *scale_held_back,
                                   uint8_t *scale_late, uint32_t repeat_held, uint32_t scale_held)
 {
-    uint32_t act = smk_chord_step(c, repeat_pressed, *scale_held_back, repeat_held, scale_held, fm1_ms);
+    uint32_t act = smk_link_chord_step(c, repeat_pressed, *scale_held_back, repeat_held, scale_held, fm1_ms);
     *scale_held_back = 0u;
     if (act & SMK_CHORD_SCALE_PRESS) *scale_late = 1u;
     if (act & SMK_CHORD_TOGGLE) {

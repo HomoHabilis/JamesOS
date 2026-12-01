@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define BLOCKS 640u
+#define BLOCKS 1400u   /* 8 s: DECAY at 127 lengthens the kick itself */
 static int32_t g_a[BLOCKS * BR_BLOCK * 2u], g_b[BLOCKS * BR_BLOCK * 2u];
 typedef struct { uint32_t block; int on; uint32_t lane; } ev_t;
 static unsigned g_quiet_block, g_env_off;
@@ -42,11 +42,11 @@ static unsigned diff_samples(const int32_t *x, const int32_t *y, int32_t *worst,
 
 int main(void)
 {
-    static const uint32_t kits[] = { BR_KIT_PLAITS, BR_KIT_BRAIDS };
+    static const uint32_t kits[] = { BR_KIT_PLAITS };
     unsigned fails = 0;
-    for (unsigned ki = 0; ki < 2; ++ki)
+    for (unsigned ki = 0; ki < 1; ++ki)
         for (unsigned dec = 0; dec < 2; ++dec) {
-            uint32_t decay = dec ? 127u : 64u; const char *kn = ki ? "Braids" : "Plaits"; int32_t worst; unsigned first, n;
+            uint32_t decay = dec ? 127u : 64u; const char *kn = "Plaits"; int32_t worst; unsigned first, n;
             ev_t tap[2] = { {0, 1, 0}, { 120u * 44100u / 1000u / BR_BLOCK, 0, 0} };
             render(kits[ki], decay, tap, 2, 0, -1, g_a); unsigned q_tap = g_quiet_block, off_tap = g_env_off;
             render(kits[ki], decay, tap, 2, 1, -1, g_b);

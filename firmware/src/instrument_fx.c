@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Per-track fixed-point effects: modulation -> delay -> reverb. */
 #ifndef BR_FX_JOB_PROGRESS_ONLY
 #if defined(FM1_DEVICE) && !defined(DINGHY_HOST) && !defined(DINGHY_WEB)
 #define BR_FX_JOB_PROGRESS_ONLY 1
@@ -11,244 +10,62 @@
 #include "../hal/fm1_memory_sync.h"
 #include "audio_level.h"
 #include "../product.h"
-#ifndef BR_FX_NATIVE_RATE_CALIBRATION
-#if defined(FM1_NATIVE_OUTPUT_32K) && FM1_NATIVE_OUTPUT_32K
-#define BR_FX_NATIVE_RATE_CALIBRATION 1
-#else
-#define BR_FX_NATIVE_RATE_CALIBRATION 0
-#endif
-#endif
-#ifndef BR_FX_NATIVE_RATE_48K
-#if defined(FM1_NATIVE_OUTPUT_48K) && FM1_NATIVE_OUTPUT_48K
-#define BR_FX_NATIVE_RATE_48K 1
-#else
-#define BR_FX_NATIVE_RATE_48K 0
-#endif
-#endif
-#if BR_FX_NATIVE_RATE_CALIBRATION != 0 && BR_FX_NATIVE_RATE_CALIBRATION != 1
-#error "BR_FX_NATIVE_RATE_CALIBRATION must be 0 or 1"
-#endif
-#if BR_FX_NATIVE_RATE_48K != 0 && BR_FX_NATIVE_RATE_48K != 1
-#error "BR_FX_NATIVE_RATE_48K must be 0 or 1"
-#endif
-#if BR_FX_NATIVE_RATE_CALIBRATION && BR_FX_NATIVE_RATE_48K
-#error "Select only one FX native-rate calibration"
-#endif
-#if BR_FX_NATIVE_RATE_CALIBRATION && \
-    (!defined(FS) || FS != 32000u || !FM1_NATIVE_OUTPUT_32K)
-#error "Native FX rate calibration is only valid for the 32 kHz output profile"
-#endif
-#if BR_FX_NATIVE_RATE_48K && \
-    (!defined(FS) || FS != 48000u || !FM1_NATIVE_OUTPUT_48K)
-#error "Native FX rate calibration is only valid for the 48 kHz output profile"
-#endif
 
-/* Targeted native-32 kHz arithmetic experiments. Both preserve the exact
- * integer result and remain off unless a measured profile selects them. */
-#ifndef BR_FX_RATE_SIGNED_441_RECIP
-#define BR_FX_RATE_SIGNED_441_RECIP 1
-#endif
-#if BR_FX_RATE_SIGNED_441_RECIP != 0 && BR_FX_RATE_SIGNED_441_RECIP != 1
-#error "BR_FX_RATE_SIGNED_441_RECIP must be 0 or 1"
-#endif
-#if BR_FX_RATE_SIGNED_441_RECIP && \
-    !(BR_FX_NATIVE_RATE_CALIBRATION || BR_FX_NATIVE_RATE_48K)
-#error "BR_FX_RATE_SIGNED_441_RECIP requires a native calibrated profile"
-#endif
-#ifndef BR_FX_PHASER_MUL_Q15_APPROX32
-#define BR_FX_PHASER_MUL_Q15_APPROX32 1
-#endif
-#if BR_FX_PHASER_MUL_Q15_APPROX32 != 0 && BR_FX_PHASER_MUL_Q15_APPROX32 != 1
-#error "BR_FX_PHASER_MUL_Q15_APPROX32 must be 0 or 1"
-#endif
 #ifndef BR_FX_FEEDFORWARD_Q15_ASR64
 #define BR_FX_FEEDFORWARD_Q15_ASR64 1
 #endif
 #if BR_FX_FEEDFORWARD_Q15_ASR64 != 0 && BR_FX_FEEDFORWARD_Q15_ASR64 != 1
 #error "BR_FX_FEEDFORWARD_Q15_ASR64 must be 0 or 1"
 #endif
-#ifndef BR_FX_PHASER_MUL_Q15_ASR64
-#define BR_FX_PHASER_MUL_Q15_ASR64 0
+
+/* Optional selected-source compressor sum experiment; baseline remains default. */
+#ifndef BR_COMP_INCLUDED_ROW_HOIST
+#define BR_COMP_INCLUDED_ROW_HOIST 0
 #endif
-#if BR_FX_PHASER_MUL_Q15_ASR64 != 0 && BR_FX_PHASER_MUL_Q15_ASR64 != 1
-#error "BR_FX_PHASER_MUL_Q15_ASR64 must be 0 or 1"
-#endif
-#ifndef BR_FX_MASTER_WOW_PHASE_CACHE
-#define BR_FX_MASTER_WOW_PHASE_CACHE 1
-#endif
-#if BR_FX_MASTER_WOW_PHASE_CACHE != 0 && BR_FX_MASTER_WOW_PHASE_CACHE != 1
-#error "BR_FX_MASTER_WOW_PHASE_CACHE must be 0 or 1"
+#if BR_COMP_INCLUDED_ROW_HOIST != 0 && BR_COMP_INCLUDED_ROW_HOIST != 1
+#error "BR_COMP_INCLUDED_ROW_HOIST must be 0 or 1"
 #endif
 
 /* Skip the work of a track's modulation stage at MIX 0 and of its delay stage at send 0.
  * Neither is heard then; only the state a later enable reads is kept. */
-#ifndef BR_FX_STAGE_SKIP_IDLE
-#define BR_FX_STAGE_SKIP_IDLE 1
-#endif
 /* The shared-reverb emit step reads block constants once and writes track state once. */
-#ifndef BR_FX_SEND_BLOCK_HOIST
-#define BR_FX_SEND_BLOCK_HOIST 1
-#endif
 /* Read MULTITAP and GLITCH at the nearest whole sample of the half-rate line, not between
  * two: one decode instead of two and no interpolation per tap (at most half a line sample
  * of timing, and repeats keep their brightness). DIGITAL keeps its fractional read, whose
  * gentle per-repeat darkening is part of its feedback character; TAPE needs it for wow. */
-#ifndef BR_FX_DELAY_INTEGER_READS
-#define BR_FX_DELAY_INTEGER_READS 1
-#endif
-#if BR_FX_DELAY_INTEGER_READS
 #define BR_FX_DELAY_GRID_Q8(q8) (((q8) + 128u) & ~255u)
-#else
-#define BR_FX_DELAY_GRID_Q8(q8) (q8)
-#endif
 /* Run every delay engine, not only TAPE, through the block loop when its controls are stable. */
-#ifndef BR_FX_DELAY_BLOCK_ALL_ENGINES
-#define BR_FX_DELAY_BLOCK_ALL_ENGINES 1
-#endif
 /* One-pole high-pass (about 60 Hz) on the delay feedback path only, so bass
  * does not build up at high feedback. The first echo is not filtered. */
-#ifndef BR_FX_DELAY_LOOP_HPF
-#define BR_FX_DELAY_LOOP_HPF 1
+/* Diagnostic candidate: overlap metering with the streamed master worker. */
+#ifndef BR_FX_STREAM_METER_AFTER_PUBLISH
+#define BR_FX_STREAM_METER_AFTER_PUBLISH 0
 #endif
-#ifndef BR_FX_STAGE_FULL_GAIN_UNITY
-#define BR_FX_STAGE_FULL_GAIN_UNITY 1
+#if BR_FX_STREAM_METER_AFTER_PUBLISH != 0 && BR_FX_STREAM_METER_AFTER_PUBLISH != 1
+#error "BR_FX_STREAM_METER_AFTER_PUBLISH must be 0 or 1"
 #endif
-#if BR_FX_STAGE_FULL_GAIN_UNITY != 0 && BR_FX_STAGE_FULL_GAIN_UNITY != 1
-#error "BR_FX_STAGE_FULL_GAIN_UNITY must be 0 or 1"
+#ifndef BR_FX_METER_SCAN_SPECIALIZE
+#define BR_FX_METER_SCAN_SPECIALIZE 1
 #endif
-#ifndef BR_FX_STAGE_EMIT_FAST_SHIFTS
-#define BR_FX_STAGE_EMIT_FAST_SHIFTS 1
-#endif
-#ifndef BR_FX_STAGE_EMIT_FAST_DIV3
-#define BR_FX_STAGE_EMIT_FAST_DIV3 0
-#endif
-#ifndef BR_FX_STAGE_EMIT_TAIL_BOUNDARY
-#define BR_FX_STAGE_EMIT_TAIL_BOUNDARY 1
-#endif
-#ifndef BR_FX_STAGE_EMIT_CALLER_ZERO_REVERB
-#define BR_FX_STAGE_EMIT_CALLER_ZERO_REVERB 1
-#endif
-#ifndef BR_FX_STAGE_EMIT_PAN_DIRECT
-#define BR_FX_STAGE_EMIT_PAN_DIRECT 1
-#endif
-#ifndef BR_FX_STAGE_EMIT_ROUTE_COEFFS
-#define BR_FX_STAGE_EMIT_ROUTE_COEFFS 0
-#endif
-#if BR_FX_STAGE_EMIT_FAST_SHIFTS != 0 && BR_FX_STAGE_EMIT_FAST_SHIFTS != 1
-#error "BR_FX_STAGE_EMIT_FAST_SHIFTS must be 0 or 1"
-#endif
-#if BR_FX_STAGE_EMIT_FAST_DIV3 != 0 && BR_FX_STAGE_EMIT_FAST_DIV3 != 1
-#error "BR_FX_STAGE_EMIT_FAST_DIV3 must be 0 or 1"
-#endif
-#if BR_FX_STAGE_EMIT_TAIL_BOUNDARY != 0 && BR_FX_STAGE_EMIT_TAIL_BOUNDARY != 1
-#error "BR_FX_STAGE_EMIT_TAIL_BOUNDARY must be 0 or 1"
-#endif
-#if BR_FX_STAGE_EMIT_CALLER_ZERO_REVERB != 0 && BR_FX_STAGE_EMIT_CALLER_ZERO_REVERB != 1
-#error "BR_FX_STAGE_EMIT_CALLER_ZERO_REVERB must be 0 or 1"
-#endif
-#if BR_FX_STAGE_EMIT_PAN_DIRECT != 0 && BR_FX_STAGE_EMIT_PAN_DIRECT != 1
-#error "BR_FX_STAGE_EMIT_PAN_DIRECT must be 0 or 1"
-#endif
-#if BR_FX_STAGE_EMIT_ROUTE_COEFFS != 0 && BR_FX_STAGE_EMIT_ROUTE_COEFFS != 1
-#error "BR_FX_STAGE_EMIT_ROUTE_COEFFS must be 0 or 1"
-#endif
-#if BR_FX_STAGE_EMIT_TAIL_BOUNDARY && !BR_FX_STAGE_FULL_GAIN_UNITY
-#error "the tail-boundary fast path requires the unity endpoint shortcut"
-#endif
-#ifndef BR_FX_DELAY_RATE2
-#define BR_FX_DELAY_RATE2 1
-#endif
-#ifndef BR_FX_MOD_RATE2
-#define BR_FX_MOD_RATE2 1
-#endif
-#ifndef BR_FX_BLOCK_STAGE_PIPELINE
-#define BR_FX_BLOCK_STAGE_PIPELINE 1
-#endif
-#ifndef BR_FX_STAGED_COMPACT_CALL_ABI
-#define BR_FX_STAGED_COMPACT_CALL_ABI 1
-#endif
-#ifndef BR_FX_SILENT_FINISH
-#define BR_FX_SILENT_FINISH 1
+#if BR_FX_METER_SCAN_SPECIALIZE != 0 && BR_FX_METER_SCAN_SPECIALIZE != 1
+#error "BR_FX_METER_SCAN_SPECIALIZE must be 0 or 1"
 #endif
 #ifndef BR_FX_STREAM_OUTPUT_SCALE
 #define BR_FX_STREAM_OUTPUT_SCALE 1
 #endif
-#ifndef BR_FX_SKIP_SILENT_TRACK
-#define BR_FX_SKIP_SILENT_TRACK 1
-#endif
-#ifndef BR_FX_BLOCK_STAGE_ONLY_BUILD
-#define BR_FX_BLOCK_STAGE_ONLY_BUILD 1
-#endif
-#ifndef BR_FX_BLOCK_STAGE_SPECIALIZE_MOD
-#define BR_FX_BLOCK_STAGE_SPECIALIZE_MOD 1
-#endif
-#ifndef BR_FX_MOD_STAGE_NOINLINE
-#define BR_FX_MOD_STAGE_NOINLINE 1
-#endif
-#if BR_FX_MOD_STAGE_NOINLINE != 0 && BR_FX_MOD_STAGE_NOINLINE != 1
-#error "BR_FX_MOD_STAGE_NOINLINE must be 0 or 1"
-#endif
-#if BR_FX_MOD_STAGE_NOINLINE
 #define BR_FX_MOD_STAGE_NOINLINE_ATTR __attribute__((noinline))
-#else
-#define BR_FX_MOD_STAGE_NOINLINE_ATTR
-#endif
-#ifndef BR_FX_BLOCK_STAGE_SPECIALIZE_DELAY
-#define BR_FX_BLOCK_STAGE_SPECIALIZE_DELAY 1
-#endif
-#ifndef BR_FX_TAPE_WOW_DELTA_LUT
-#define BR_FX_TAPE_WOW_DELTA_LUT 1
-#endif
-#if BR_FX_TAPE_WOW_DELTA_LUT != 0 && BR_FX_TAPE_WOW_DELTA_LUT != 1
-#error "BR_FX_TAPE_WOW_DELTA_LUT must be 0 or 1"
-#endif
-#if BR_FX_TAPE_WOW_DELTA_LUT && \
-    (!(BR_FX_NATIVE_RATE_CALIBRATION || BR_FX_NATIVE_RATE_48K) || !BR_FX_DELAY_RATE2 || \
-     !BR_FX_BLOCK_STAGE_SPECIALIZE_DELAY)
-#error "Tape wow delta lookup requires native calibration and the rate-2 Tape stage"
-#endif
-#ifndef BR_FX_INTERP_DELTA_1MUL
-#define BR_FX_INTERP_DELTA_1MUL 1
-#endif
-#ifndef BR_FX_MASTER_INTERP_DELTA_1MUL
-#define BR_FX_MASTER_INTERP_DELTA_1MUL 1
-#endif
-#ifndef BR_FX_MASTER_COEFF_CACHE
-#define BR_FX_MASTER_COEFF_CACHE 1
-#endif
 /* Exact active-master fast path when all slewed controls match this block. */
 /* Skip repeated coefficient writes only after a mid-block control slew has
  * reached its target. Keep controls_stable and Q15 mix gains unchanged: those
  * deliberately remain block-stable, including their original fallback path. */
-#ifndef BR_FX_MASTER_MIDBLOCK_SETTLED
-#define BR_FX_MASTER_MIDBLOCK_SETTLED 1
+#ifndef BR_FX_MASTER_CENTER_WOW_XIP
+#define BR_FX_MASTER_CENTER_WOW_XIP 0
 #endif
-#if BR_FX_MASTER_MIDBLOCK_SETTLED != 0 && BR_FX_MASTER_MIDBLOCK_SETTLED != 1
-#error "BR_FX_MASTER_MIDBLOCK_SETTLED must be 0 or 1"
-#endif
-#ifndef BR_FX_MASTER_STABLE_FASTPATH
-#define BR_FX_MASTER_STABLE_FASTPATH 1
-#endif
-#ifndef BR_FX_MASTER_Q15_MIX_GAIN
-#define BR_FX_MASTER_Q15_MIX_GAIN 1
+#if BR_FX_MASTER_CENTER_WOW_XIP != 0 && BR_FX_MASTER_CENTER_WOW_XIP != 1
+#error "BR_FX_MASTER_CENTER_WOW_XIP must be 0 or 1"
 #endif
 #ifndef BR_FX_MASTER_Q15_MIX_GAIN_TEST_COUNTERS
 #define BR_FX_MASTER_Q15_MIX_GAIN_TEST_COUNTERS 0
-#endif
-#if BR_FX_MASTER_Q15_MIX_GAIN != 0 && BR_FX_MASTER_Q15_MIX_GAIN != 1
-#error "BR_FX_MASTER_Q15_MIX_GAIN must be 0 or 1"
-#endif
-#if BR_FX_MASTER_Q15_MIX_GAIN && !BR_FX_MASTER_STABLE_FASTPATH
-#error "master Q15 mix gain requires the stable-control fast path"
-#endif
-#if BR_FX_MASTER_STABLE_FASTPATH != 0 && BR_FX_MASTER_STABLE_FASTPATH != 1
-#error "BR_FX_MASTER_STABLE_FASTPATH must be 0 or 1"
-#endif
-#if BR_FX_MASTER_WOW_PHASE_CACHE && !BR_FX_MASTER_STABLE_FASTPATH
-#error "BR_FX_MASTER_WOW_PHASE_CACHE requires BR_FX_MASTER_STABLE_FASTPATH"
-#endif
-#ifndef BR_FX_FINISH_DIRECT_SUM
-#define BR_FX_FINISH_DIRECT_SUM 1
 #endif
 #ifndef BR_FX_FINISH_MASTER_FUSE
 #define BR_FX_FINISH_MASTER_FUSE 1
@@ -299,111 +116,40 @@
 #ifndef BR_COMP_FINISH_SUM_FOLD
 #define BR_COMP_FINISH_SUM_FOLD 1
 #endif
-#ifndef BR_FX_PAN_COEFF_CACHE
-#define BR_FX_PAN_COEFF_CACHE 1
-#endif
-#ifndef BR_FX_GLITCH_POWER2_QUANTIZE
-#define BR_FX_GLITCH_POWER2_QUANTIZE 1
-#endif
-#ifndef BR_FX_DIV_POW2_BRANCHLESS
-#define BR_FX_DIV_POW2_BRANCHLESS 1
-#endif
 #ifndef BR_FX_MULTITAP_COMBINED_DIV
 #define BR_FX_MULTITAP_COMBINED_DIV 1
 #endif
-#ifndef BR_FX_DIV3_RECIP
-#define BR_FX_DIV3_RECIP 1
-#endif
-#ifndef BR_FX_DIV5_RECIP
-#define BR_FX_DIV5_RECIP 1
-#endif
-#ifndef BR_FX_MASTER_WOW_DIV_RECIP
-#define BR_FX_MASTER_WOW_DIV_RECIP 1
-#endif
-#ifndef BR_FX_MASTER_WOW_BOUNDED_RECIP
-#if defined(FS) && FS == 32000u && BR_FX_NATIVE_RATE_CALIBRATION
-#define BR_FX_MASTER_WOW_BOUNDED_RECIP 1
-#else
-#define BR_FX_MASTER_WOW_BOUNDED_RECIP 0
-#endif
-#endif
-#if BR_FX_MASTER_WOW_BOUNDED_RECIP != 0 && BR_FX_MASTER_WOW_BOUNDED_RECIP != 1
-#error "BR_FX_MASTER_WOW_BOUNDED_RECIP must be 0 or 1"
-#endif
-#if BR_FX_MASTER_WOW_BOUNDED_RECIP && \
-    (!BR_FX_NATIVE_RATE_CALIBRATION || !defined(FS) || FS != 32000u || \
-     !BR_FX_MASTER_WOW_DIV_RECIP || !BR_FX_RATE_SIGNED_441_RECIP)
-#error "bounded wow reciprocal requires native 32 kHz and both exact reciprocal helpers"
-#endif
-#ifndef BR_FX_TAIL_GAIN_RECIP
-#define BR_FX_TAIL_GAIN_RECIP 1
-#endif
 #ifndef BR_FX_TAIL_GAIN_RECIP_32K
-#define BR_FX_TAIL_GAIN_RECIP_32K BR_FX_NATIVE_RATE_CALIBRATION
+#define BR_FX_TAIL_GAIN_RECIP_32K 0
 #endif
 #if BR_FX_TAIL_GAIN_RECIP_32K != 0 && BR_FX_TAIL_GAIN_RECIP_32K != 1
 #error "BR_FX_TAIL_GAIN_RECIP_32K must be 0 or 1"
 #endif
-#if BR_FX_TAIL_GAIN_RECIP_32K && !BR_FX_NATIVE_RATE_CALIBRATION
+#if BR_FX_TAIL_GAIN_RECIP_32K
 #error "BR_FX_TAIL_GAIN_RECIP_32K requires native 32 kHz rate calibration"
 #endif
 #if BR_FX_TAIL_GAIN_RECIP_32K && (!defined(FS) || FS != 32000u)
 #error "BR_FX_TAIL_GAIN_RECIP_32K is only valid at 32 kHz"
 #endif
-#ifndef BR_FX_MASTER_TAIL_GAIN_HOIST
-#define BR_FX_MASTER_TAIL_GAIN_HOIST 1
-#endif
-#if BR_FX_MASTER_TAIL_GAIN_HOIST != 0 && BR_FX_MASTER_TAIL_GAIN_HOIST != 1
-#error "BR_FX_MASTER_TAIL_GAIN_HOIST must be 0 or 1"
-#endif
 #ifndef BR_FX_MASTER_WOW_FADE_RECIP_32K
-#define BR_FX_MASTER_WOW_FADE_RECIP_32K BR_FX_NATIVE_RATE_CALIBRATION
+#define BR_FX_MASTER_WOW_FADE_RECIP_32K 0
 #endif
 #if BR_FX_MASTER_WOW_FADE_RECIP_32K != 0 && BR_FX_MASTER_WOW_FADE_RECIP_32K != 1
 #error "BR_FX_MASTER_WOW_FADE_RECIP_32K must be 0 or 1"
 #endif
-#if BR_FX_MASTER_WOW_FADE_RECIP_32K && \
-    (!BR_FX_NATIVE_RATE_CALIBRATION || !defined(FS) || FS != 32000u)
+#if BR_FX_MASTER_WOW_FADE_RECIP_32K
 #error "the bounded wow fade reciprocal requires native 32 kHz calibration"
 #endif
 #ifndef BR_FX_FLOAT_MIX_GAIN
 #define BR_FX_FLOAT_MIX_GAIN 1
 #endif
-#ifndef BR_FX_Q15_MIX_GAIN
-#define BR_FX_Q15_MIX_GAIN 1
-#endif
-#if BR_FX_Q15_MIX_GAIN != 0 && BR_FX_Q15_MIX_GAIN != 1
-#error "BR_FX_Q15_MIX_GAIN must be 0 or 1"
-#endif
-#ifndef BR_FX_DIV10_RECIP
-#define BR_FX_DIV10_RECIP 1
-#endif
-#if BR_FX_BLOCK_STAGE_ONLY_BUILD && !BR_FX_BLOCK_STAGE_PIPELINE
-#error "stage-only FX builds require the block-stage pipeline"
-#endif
-#if BR_AUDIO_FAILURE_JOB_FX_SUBSTAGE_PROFILE_DIAG && \
-    (!BR_FX_BLOCK_STAGE_PIPELINE || !BR_FX_BLOCK_STAGE_ONLY_BUILD)
-#error "FX substage timing requires the block-staged, stage-only FX path"
-#endif
-#if BR_FX_BLOCK_STAGE_PIPELINE
 #define BR_FX_TAIL_EVENT_PARAM , int32_t *tail_event
 #define BR_FX_TAIL_EVENT_ARG(value) , (value)
-#else
-#define BR_FX_TAIL_EVENT_PARAM
-#define BR_FX_TAIL_EVENT_ARG(value)
-#endif
 
 #if (defined(FM1_DEVICE) && defined(BR_CPU1_AUDIO)) || defined(BR_SOURCE_QUEUE_TEST)
 #include "../hal/fm1_cpu1_worker.h"
 #endif
-#ifndef FM1_AUDIO_FORCE_INLINE
-#define FM1_AUDIO_FORCE_INLINE 0
-#endif
-#if FM1_AUDIO_FORCE_INLINE
-#define BR_FX_LEAF static inline __attribute__((always_inline))
-#else
 #define BR_FX_LEAF static
-#endif
 #if !defined(DINGHY_HOST) && !defined(DINGHY_WEB)
 #define BR_POOL __attribute__((section(".pool")))
 #else
@@ -490,8 +236,7 @@ static inline __attribute__((always_inline)) void br_fx_clear16(int16_t *p, uint
 }
 static inline __attribute__((always_inline)) int br_fx_is_kit(uint32_t preset)
 {
-    return (preset >= BR_KIT_BRAIDS && preset <= BR_KIT_909) ||
-        (BR_ENABLE_PLAITS && preset == BR_KIT_PLAITS);
+    return BR_ENABLE_PLAITS && preset == BR_KIT_PLAITS;
 }
 static inline __attribute__((always_inline)) uint32_t br_fx_bound_ram(uint32_t x, uint32_t hi)
 { return x > hi ? hi : x; }
@@ -510,41 +255,25 @@ static inline __attribute__((always_inline)) int16_t br_fx_clip16_ram(int32_t x)
 static inline __attribute__((always_inline)) int32_t
 br_fx_glitch_quantize(int32_t sample, uint32_t step)
 {
-#if BR_FX_GLITCH_POWER2_QUANTIZE
     uint32_t magnitude = (uint32_t)sample;
     if (sample < 0) magnitude = 0u - magnitude;
     magnitude &= ~(step - 1u);
     return sample < 0 ? -(int32_t)magnitude : (int32_t)magnitude;
-#else
-    return (sample / (int32_t)step) * (int32_t)step;
-#endif
 }
 
 #define BR_FX_DELAY_FULL_SAMPLES 16384u
-#if BR_FX_DELAY_RATE2
 #define BR_FX_DELAY_SAMPLES (BR_FX_DELAY_FULL_SAMPLES / 2u)
 #define BR_FX_DELAY_MAX_SHIFT 5u   /* at most 8: the per-level ring indices are bytes */
-#else
-#define BR_FX_DELAY_SAMPLES BR_FX_DELAY_FULL_SAMPLES
-#define BR_FX_DELAY_MAX_SHIFT 0u
-#endif
 #define BR_FX_DELAY_XFADE_FRAMES 64u
-#if BR_FX_MOD_RATE2
 #define BR_FX_MOD_SAMPLES 1024u
-#else
-#define BR_FX_MOD_SAMPLES 2048u
-#endif
 /* The deepest MOD read (and its interpolation partner) in 44.1 kHz samples. */
-#define BR_FX_MOD_REACH (BR_FX_MOD_RATE2 ? 2u * (BR_FX_MOD_SAMPLES - 2u) : BR_FX_MOD_SAMPLES - 2u)
+#define BR_FX_MOD_REACH (1 ? 2u * (BR_FX_MOD_SAMPLES - 2u) : BR_FX_MOD_SAMPLES - 2u)
 #define BR_FX_TAIL_SAMPLES (FS * 3u)
 
-#ifndef BR_FX_GLOBAL_REVERB
-#define BR_FX_GLOBAL_REVERB 1
-#endif
 /* Only the shared reverb (instrument_reverb2.c) exists: the per-track reverb and the
  * per-frame FX path that ran it were removed. */
-#if !BR_FX_GLOBAL_REVERB || !BR_FX_BLOCK_STAGE_ONLY_BUILD || !BR_FX_BLOCK_STAGE_PIPELINE
-#error "the per-track reverb was removed: BR_FX_GLOBAL_REVERB and the stage-only FX build are required"
+#if BR_FX_GLOBAL_DELAY && !BR_AUDIO_FUSION_ONLY_BUILD
+#error "shared delay requires joined fusion-only audio ownership"
 #endif
 /* The shared reverb runs inside the render job of this track, one block behind the
  * tracks that feed it, so any track can host it. Measured on build 1578, hosting it
@@ -557,23 +286,26 @@ br_fx_glitch_quantize(int32_t sample, uint32_t step)
 
 /* Four independent mono effect memories. Their combined data reservation is
  * exactly 215,984 bytes: 131,072 delay + 68,528 reverb + 16,384 modulation. */
-#if BR_POLY_SUPPORT
 static int16_t br_delay_line[BR_PARTS][BR_FX_DELAY_SAMPLES] BR_POOL __attribute__((aligned(8)));
+/* Delay lines lent whole to chord voices (instrument_audio.c BR_CHORD_VOICE), one bit per track. A lent line
+ * is never read or written by the delay: br_fx_prepare_block holds its send at 0 and the line marked empty
+ * (delay_ring 0, the stage's idle skip), the clear-on-new-input paths skip it, punch echo is refused on it,
+ * and br_fx_delay_unlend zeroes it before the delay can run again. */
+#if BR_CHORD_VOICE
+static volatile uint32_t br_fx_delay_lent;
 #else
-static int16_t br_delay_line[BR_PARTS][BR_FX_DELAY_SAMPLES] BR_POOL __attribute__((aligned(4)));
+#define br_fx_delay_lent 0u
 #endif
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
 /* Only selected-track effects may use a delay line while the other lines are
  * loaned. Aliases are changed while both workers are parked. */
 static int16_t *br_fx_delay_alias[BR_PARTS] = {
     br_delay_line[0], br_delay_line[1], br_delay_line[2], br_delay_line[3]
 };
 static uint8_t br_fx_poly_loaned, br_fx_poly_part, br_fx_poly_mode;
-#define BR_POLY_DELAY_LINE(p) br_fx_delay_alias[(p)]
-#elif BR_POLY_SUPPORT
-#define BR_POLY_DELAY_LINE(p) br_delay_line[(p)]
+#if BR_FX_GLOBAL_DELAY
+#define BR_POLY_DELAY_LINE(p) ((p) == BR_PARTS ? br_delay_line[0] : br_fx_delay_alias[(p)])
 #else
-#define BR_POLY_DELAY_LINE(p) br_delay_line[p]
+#define BR_POLY_DELAY_LINE(p) br_fx_delay_alias[(p)]
 #endif
 static int16_t br_mod_line[BR_PARTS][BR_FX_MOD_SAMPLES] BR_POOL __attribute__((aligned(4)));
 /* Shared stereo master wow line: 2 KiB, linked modulation with separate channels. */
@@ -584,10 +316,8 @@ typedef struct {
     uint32_t delay_storage_shift, delay_valid_samples, delay_last_time;
     uint32_t delay_output_xfade_left;
     int32_t delay_output_last, delay_output_xfade_from;
-#if BR_FX_MOD_RATE2
     uint32_t mod_rate2_phase, previous_mod_engine;
     int32_t mod_rate2_input_history[3], mod_rate2_previous_output;
-#endif
     uint32_t glitch_count;
     int32_t delay_lp, phase_state[4], mod_feedback_last;
     int32_t delay_hp;   /* loop high-pass: low-passed echo, Q4 */
@@ -597,7 +327,6 @@ typedef struct {
     uint32_t tail_storage;
     uint32_t tail_check;                 /* BR_FX_TAIL_EARLY_END: silent blocks since the last emptiness check */
     uint32_t previous_delay_wet, previous_mod_mix;
-#if BR_FX_DELAY_RATE2
     uint32_t delay_rate2_phase, delay_rate2_history_pos;
     uint32_t glitch_half_error;
     /* Line writes left before the whole line is known to hold zeros: reset to the
@@ -617,7 +346,6 @@ typedef struct {
     int16_t delay_long_history[BR_FX_DELAY_MAX_SHIFT][16];   /* half the line value */
     int32_t delay_long_previous_echo, delay_long_echo, delay_long_odd;
 #endif
-#endif
     float drive_wet, drive_m, drive_ed, drive_ew;   /* DRIVE: wet gain s*M*T, level match M, smoothed energies (last, so no other offset moves) */
 } br_fx_track_t;
 static br_fx_track_t br_fx_track[BR_PARTS] BR_POOL;
@@ -630,17 +358,11 @@ typedef struct {
     int32_t bit_hold[2];
     int32_t low[2];
     float svf_low[2], band[2], hp2_low[2], hp2_band[2], hp2_a, hp2_d;
-#if BR_FX_MASTER_WOW_PHASE_CACHE
     uint32_t stable_wow_phase_inc;
-#endif
-#if BR_FX_MASTER_STABLE_FASTPATH
     uint32_t controls_stable;
-#if BR_FX_MASTER_COEFF_CACHE
     uint32_t stable_filter_alpha, stable_saturation_gain;
     float stable_filter_damping, stable_resonance_alpha;
     float stable_resonance_mix;
-#endif
-#endif
     uint32_t limit_cut;     /* master limiter: 32768 - gain (Q15); 0 = unity */
 #ifndef BR_MASTER_LEVELER
 #define BR_MASTER_LEVELER 0 /* trial: always-on output leveler (br_master_limit_block) */
@@ -683,38 +405,44 @@ typedef struct {
     /* Full-rate sample lengths; four beats can reach six seconds. */
     uint32_t delay_tap[4];
     uint32_t delay_storage_shift;
-#if BR_FX_DELAY_RATE2
     uint16_t delay_tape_alpha;   /* TAPE's per-pass low-pass, or TONE's for DIGITAL (0: open) */
     uint16_t delay_wow_depth_q8, delay_flutter_depth_q8;   /* storage samples, Q8 */
     uint32_t delay_wow_inc, delay_flutter_inc;             /* per storage sample */
-#endif
     uint16_t delay_hp_alpha;   /* loop high-pass coefficient at the line rate, Q12 */
     uint16_t glitch_hold, glitch_step;
     uint16_t delay_width_q15;  /* WIDTH 0..127 as 0..32767; 0 = the mono line */
     uint32_t reverb_wet;       /* SEND to the shared reverb, 0..127 */
-#if BR_FX_PAN_COEFF_CACHE
     uint16_t pan_left_q15, pan_right_q15;
-#endif
     uint32_t mod_engine, mod_depth, mod_mix, mod_lfo_inc, mod_base_q8, mod_span, mod_feedback;
-#if BR_FX_Q15_MIX_GAIN
     uint16_t delay_amount_gain, mod_mix_gain;
-#elif BR_FX_FLOAT_MIX_GAIN
-    float delay_amount_gain, mod_mix_gain;
-#endif
 } br_fx_controls_t;
 static br_fx_controls_t br_fx_controls[BR_PARTS] BR_POOL;
-#ifndef BR_FX_STABLE_CONTROL_CACHE
-#define BR_FX_STABLE_CONTROL_CACHE 1
+#if BR_FX_GLOBAL_DELAY
+/* Ring 0 is reserved for the one shared delay; three other rings remain
+ * available for voice loans. Sends are double-buffered like shared reverb. */
+static br_fx_track_t br_gd_state;
+static br_fx_controls_t br_gd_controls;
+/* Two core-owned circular send timelines: fixed BR_BLOCK latency even if
+ * adjacent calls have different lengths. Read and write windows are disjoint. */
+static int32_t br_gd_send[2][2u * BR_BLOCK] BR_POOL;
+/* Separate word-sized publications prevent concurrent byte-store merging. */
+static volatile uint32_t br_gd_have[2];
+static uint32_t br_gd_run, br_gd_out_seq, br_gd_separate_seq = 0xffffffffu, br_gd_cost_ticks;
+static uint32_t br_gd_cursor, br_gd_block_cursor, br_gd_block_n, br_gd_pending;
+static uint8_t br_gd_fusion_committed;
+/* Only the shared delay worker writes or reads this during one job. */
+static uint32_t br_gd_wide_fir;
 #endif
-#if BR_FX_STABLE_CONTROL_CACHE != 0 && BR_FX_STABLE_CONTROL_CACHE != 1
-#error "BR_FX_STABLE_CONTROL_CACHE must be 0 or 1"
-#endif
-#if BR_FX_STABLE_CONTROL_CACHE
+
 /* Exact raw control key: derived values never depend on advancing DSP state.
  * Full words preserve out-of-range inputs and low-bit glitch controls too. */
-static uint32_t br_fx_control_key[BR_PARTS][11];
-static uint32_t br_fx_control_key_valid;
+#if BR_FX_GLOBAL_DELAY
+#define BR_FX_CONTROL_KEY_COUNT 13u
+#else
+#define BR_FX_CONTROL_KEY_COUNT 11u
 #endif
+static uint32_t br_fx_control_key[BR_PARTS][BR_FX_CONTROL_KEY_COUNT];
+static uint32_t br_fx_control_key_valid;
 /* Shared call-free wide-delta helper; master paths use it in every mix mode. */
 /* Keep the cold wide-delta work in one shared RAM helper instead of
  * duplicating its range checks and exact fallback into each hot FX caller. */
@@ -733,7 +461,6 @@ br_fx_blend127_wide(int32_t delta, uint32_t mix)
     return quotient * (int32_t)mix +
         (remainder * (int32_t)mix) / 127;
 }
-#if BR_FX_Q15_MIX_GAIN
 /* Controls cache rounded Q15 /127 gains once per block; The bounded path
  * keeps the signed product below INT32_MAX and falls back for wider deltas. */
 static inline __attribute__((always_inline)) int32_t
@@ -750,37 +477,13 @@ br_fx_blend127_q15(int32_t delta, uint32_t mix, uint32_t gain_q15)
 }
 #define BR_FX_BLEND127(delta, mix, gain_q15) \
     br_fx_blend127_q15((delta), (mix), (gain_q15))
-#elif BR_FX_FLOAT_MIX_GAIN
-/* The wet/dry control is fixed for a block. Cache gain so each sample needs
- * only a float conversion and multiply, with exact endpoints and safe fallback. */
-static inline __attribute__((always_inline)) int32_t
-br_fx_blend127_cached(int32_t delta, uint32_t mix, float gain)
-{
-    if (!mix) return 0;
-    if (mix >= 127u) return delta;
-    {
-        uint32_t raw = (uint32_t)delta;
-        uint32_t magnitude = delta < 0 ? 0u - raw : raw;
-        if (magnitude <= 0xffffffu)
-            return (int32_t)((float)delta * gain);
-    }
-    return br_fx_blend127_wide(delta, mix);
-}
-#define BR_FX_BLEND127(delta, mix, gain) \
-    br_fx_blend127_cached((delta), (mix), (gain))
-#else
-#define BR_FX_BLEND127(delta, mix, gain) \
-    br_fx_div127((delta) * (int32_t)(mix))
-#endif
 static br_master_state_t br_master_state BR_POOL;
 static br_master_controls_t br_master_cached = {
     64u, 0u, 0u, 0u, BR_HEAT_BIT, 0u, 0u
 };
-#if BR_FX_MASTER_Q15_MIX_GAIN
 static uint32_t br_master_saturation_mix_gain_q15;
 static uint32_t br_master_wow_mix_gain_q15;
 static uint32_t br_master_bit_mix_gain_q15;
-#endif
 /* Opt-in diagnostic schedule mode. Zero preserves the production concurrent path.
  * Left out where RAM code is lean; the command then reports it off. */
 #if BR_FX_DEV_RAM_STATS
@@ -825,7 +528,6 @@ static uint32_t br_fx_block_seq, br_fx_track_silent_seq[BR_PARTS];
 #define BR_IDLE_SKIP_SILENT_ROWS 1
 #endif
 static volatile uint32_t br_gr_separate_seq = 0xffffffffu; /* block whose reverb is its own job */
-#if BR_FX_GLOBAL_REVERB
 /* One reverb for all tracks (instrument_reverb2.c). Each track job leaves its send
  * (post-delay signal times its send level) in the buffer for the current block; the
  * shared reverb sums the previous block's sends, so its wet return lags the tracks
@@ -876,7 +578,6 @@ static volatile uint32_t br_gr_stats[8];
  * the diagnostic counters and peak tracking. */
 static volatile uint32_t br_gr_cost_ticks;
 #endif
-#endif
 #if defined(FM1_DEVICE)
 #if BR_IDLE_SKIP_STREAM_ON
 volatile uint32_t br_fx_out_zero;   /* set by br_fx_finish_block when this half's output is provably all zero */
@@ -885,6 +586,15 @@ volatile int32_t br_fx_output_gain_q12 = 4096;
 volatile uint32_t br_fx_output_scale_request, br_fx_output_prescaled;
 #endif
 #if BR_FX_FINISH_MASTER_STREAM
+#ifndef BR_FX_STREAM_COALESCE_READY
+#define BR_FX_STREAM_COALESCE_READY 0
+#endif
+#if BR_FX_STREAM_COALESCE_READY != 0 && BR_FX_STREAM_COALESCE_READY != 1
+#error "BR_FX_STREAM_COALESCE_READY must be 0 or 1"
+#endif
+#if defined(BR_FX_STREAM_COALESCE_TEST) && BR_FX_STREAM_COALESCE_READY
+static uint32_t br_fx_coalesce_test_hits, br_fx_coalesce_test_cap;
+#endif
 /* C0 owns compressor state and publishes finished stereo slices. C1 owns
  * master state and consumes each published slice in sample order. */
 typedef struct {
@@ -921,12 +631,10 @@ uint32_t br_fx_master_work_ticks, br_fx_gr_work_ticks;
     __atomic_store_n(&(job)->produced_frames, (frames), __ATOMIC_RELEASE)
 #endif
 #endif
-#if BR_FX_BLOCK_STAGE_PIPELINE
 /* Each worker owns one part row while the independent stages reuse this
  * block-sized modulation buffer. Stereo output storage is temporary
  * delay/event space until the final reverb/mix stage. */
 static int32_t br_fx_stage_mod[BR_PARTS][BR_BLOCK] BR_POOL;
-#endif
 typedef struct { uint32_t count, part[BR_PARTS]; } br_fx_job_batch_t;
 static br_fx_job_batch_t br_fx_worker_batches[2] BR_POOL;
 #if defined(BR_SOURCE_QUEUE_TEST) && defined(BR_FX_STREAM_TEST_CLOCK)
@@ -964,12 +672,14 @@ static uint32_t br_fx_pipeline_cpu0_only;
 static uint32_t br_fx_comp_active, br_fx_comp_key_part;
 static uint32_t br_fx_dry_center;
 static volatile uint32_t br_fx_fusion_pending;
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
 /* Caller owns a parked worker and muted audio. Inactive delay tails are
  * discarded when the loan ends; project settings are never changed. */
 BR_AUDIO_API int br_fx_poly_can_loan(uint32_t part, uint32_t required)
 {
     return part < BR_SYNTH_PARTS && !br_fx_poly_loaned && !br_fx_fusion_pending &&
+#if BR_FX_GLOBAL_DELAY
+        !(br_fx_delay_lent & 1u) &&
+#endif
         !br_punch_effect && required <= sizeof br_delay_line - sizeof br_delay_line[0];
 }
 BR_AUDIO_API uint32_t br_fx_poly_loan_active(void) { return br_fx_poly_loaned; }
@@ -978,6 +688,21 @@ BR_AUDIO_API int br_fx_poly_mode_set(uint32_t part, uint32_t enabled)
     if (br_fx_fusion_pending || part >= BR_SYNTH_PARTS) return 0;
     if (!enabled && br_fx_poly_loaned) return 0;
     if (enabled && br_fx_poly_mode) return 0;
+    /* From here on only this track's effects run: the other tracks' effect jobs are skipped and nothing would
+     * count their tails down, so a tail still running on one of them would stay set and br_fx_quiet() would
+     * never be true again (no project list or load, and no SAVE written, on an idle instrument). Drop what they
+     * hold now. The loan's end does the same when it gives the delay lines back; lines that were not lent are
+     * cleared here, so nothing of an old echo returns when Polyphony goes off. */
+    if (enabled)
+        for (uint32_t p = 0; p < BR_PARTS; ++p)
+            if (p != part) {
+                if (!br_fx_poly_loaned
+#if BR_FX_GLOBAL_DELAY
+                    && p != 0u
+#endif
+                    ) memset(br_delay_line[p], 0, sizeof br_delay_line[p]);
+                memset(&br_fx_track[p], 0, sizeof br_fx_track[p]);
+            }
     br_fx_poly_part = (uint8_t)part;
     br_fx_poly_mode = !!enabled;
     return 1;
@@ -985,8 +710,10 @@ BR_AUDIO_API int br_fx_poly_mode_set(uint32_t part, uint32_t enabled)
 BR_AUDIO_API int br_fx_poly_loan_acquire(uint32_t part, uint32_t required, void **buffer, uint32_t *bytes)
 {
     if (!buffer || !bytes || !br_fx_poly_can_loan(part, required)) return 0;
+#if !BR_FX_GLOBAL_DELAY
     if (part != 0u) memmove(br_delay_line[0], br_delay_line[part], sizeof br_delay_line[0]);
     br_fx_delay_alias[part] = br_delay_line[0];
+#endif
     br_fx_poly_part = (uint8_t)part;
     br_fx_poly_loaned = 1u;
     *buffer = br_delay_line[1];
@@ -998,18 +725,24 @@ BR_AUDIO_API int br_fx_poly_loan_release(void)
     if (!br_fx_poly_loaned) return 1;
     if (br_fx_fusion_pending) return 0;
     uint32_t selected = br_fx_poly_part;
+#if !BR_FX_GLOBAL_DELAY
     if (selected != 0u) memmove(br_delay_line[selected], br_delay_line[0], sizeof br_delay_line[0]);
+#endif
     for (uint32_t p = 0; p < BR_PARTS; ++p) {
+#if BR_FX_GLOBAL_DELAY
+        if (p != 0u) memset(br_delay_line[p], 0, sizeof br_delay_line[p]);
+        if (p != selected) memset(&br_fx_track[p], 0, sizeof br_fx_track[p]);
+#else
         if (p != selected) {
             memset(br_delay_line[p], 0, sizeof br_delay_line[p]);
             memset(&br_fx_track[p], 0, sizeof br_fx_track[p]);
         }
+#endif
         br_fx_delay_alias[p] = br_delay_line[p];
     }
     br_fx_poly_loaned = 0u;
     return 1;
 }
-#endif
 static volatile uint8_t br_fx_fusion_done[BR_PARTS];
 #if !BR_AUDIO_FUSION_ONLY_BUILD
 static br_master_fx_t br_pipeline_last_master = {64u, 0u, 0u, 0u, 0, 0u, 0u};
@@ -1020,7 +753,7 @@ static BR_FX_RAM_AUDIO int32_t br_fx_tri(uint32_t phase);
 static BR_FX_RAM_AUDIO int32_t br_fx_div_pow2(int32_t value, uint32_t shift);
 static BR_FX_RAM_AUDIO int32_t br_fx_mul_q15(int32_t x, uint32_t q);
 
-#if BR_FX_FEEDFORWARD_Q15_ASR64 || BR_FX_PHASER_MUL_Q15_ASR64
+#if BR_FX_FEEDFORWARD_Q15_ASR64
 /* Signed wide multiply followed by arithmetic shift. Callers below constrain
  * q and x so the shifted result remains in int32 range. Unlike br_fx_mul_q15,
  * this rounds negative fractional results down; the difference is <= 1 LSB. */
@@ -1075,9 +808,6 @@ static inline __attribute__((always_inline)) void br_fx_pan_stereo_cached(
     }
 }
 #define br_fx_pan_stereo_cached_noncenter br_fx_pan_stereo_cached
-#if !BR_FX_PAN_COEFF_CACHE
-#error "the constant-power PAN law needs its block gains (BR_FX_PAN_COEFF_CACHE)"
-#endif
 
 /* A PAN change ramps both gains linearly across one block. The track job runs
  * that block at centre (identity), then this cold pass applies the ramp; a
@@ -1109,15 +839,6 @@ br_fx_pan_ramp(int32_t (*stereo)[2], uint32_t n, uint32_t from, uint32_t to)
 #endif
 #include "instrument_softclip_table.h"
 
-#if BR_FX_TAPE_WOW_DELTA_LUT
-/* One complete, continuous triangular wow cycle. Interpolation below uses
- * the full oscillator phase, rather than repeating an audio-rate nibble.
- * Keep 64 bytes: smaller first tables trigger a vendor merge-section bug. */
-static const int32_t br_fx_tape_wow_delta[16] BR_FX_TABLE_DATA = {
-    -5, -4, -2, -1, 1, 2, 4, 5,
-     5,  4,  2,  1,-1,-2,-4,-5
-};
-#endif
 /* TIME entries in 24ths of a quarter note, ordered by duration: 1/32, 1/16T,
  * 1/16, 1/8T, 1/16D, 1/8, 1/4T, 1/8D, 1/4, 1/2T, 1/4D, 1/2, 1/2D, 1 BAR.
  * Stored 0..127 maps to the 14 entries in even buckets. */
@@ -1132,15 +853,7 @@ static const uint8_t br_fx_delay_note_24ths[BR_FX_DELAY_NOTE_COUNT] BR_FX_TABLE_
  * use the inverse ratio so oscillators keep the same cycles per second. */
 static inline __attribute__((always_inline)) uint32_t br_fx_rate_samples(uint32_t samples)
 {
-#if BR_FX_NATIVE_RATE_CALIBRATION
-    uint32_t scaled = (samples * 320u + 220u) / 441u;
-    return samples && !scaled ? 1u : scaled;
-#elif BR_FX_NATIVE_RATE_48K
-    uint32_t scaled = (samples * 480u + 220u) / 441u;
-    return samples && !scaled ? 1u : scaled;
-#else
     return samples;
-#endif
 }
 
 static inline __attribute__((always_inline)) uint32_t br_fx_delay_note_of(uint32_t stored)
@@ -1185,61 +898,15 @@ static BR_FX_PREPARE_CODE uint32_t br_fx_delay_note_samples(uint32_t stored,
 }
 static inline __attribute__((always_inline)) uint32_t br_fx_rate_q8(uint32_t q8)
 {
-#if BR_FX_NATIVE_RATE_CALIBRATION
-    return (q8 * 320u + 220u) / 441u;
-#elif BR_FX_NATIVE_RATE_48K
-    return (q8 * 480u + 220u) / 441u;
-#else
     return q8;
-#endif
 }
 static inline __attribute__((always_inline)) int32_t br_fx_rate_signed(int32_t value)
 {
-#if BR_FX_NATIVE_RATE_CALIBRATION || BR_FX_NATIVE_RATE_48K
-    uint32_t mag = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
-#if BR_FX_NATIVE_RATE_CALIBRATION
-    uint32_t numerator = mag * 320u + 220u;
-#else
-    uint32_t numerator = mag * 480u + 220u;
-#endif
-    uint32_t scaled;
-#if BR_FX_RATE_SIGNED_441_RECIP
-    /* The production callers currently use [-4096, 4095]. The reciprocal
-     * is exact over that documented domain; retain division outside it so
-     * this helper does not silently narrow its general input contract. */
-    if (mag <= 4096u)
-        scaled = (uint32_t)(((uint64_t)numerator * 9739155u) >> 32);
-    else
-        scaled = numerator / 441u;
-#else
-    scaled = numerator / 441u;
-#endif
-    return value < 0 ? -(int32_t)scaled : (int32_t)scaled;
-#else
     return value;
-#endif
 }
-#if BR_FX_NATIVE_RATE_48K
-/* WOW's /1016 stage bounds this input to [-4095,4095]. On that domain,
- * floor((480*magnitude + 220) / 441) is exactly
- * floor((160*magnitude + 73) / 147), with a maximum numerator of 655433. */
-static inline __attribute__((always_inline)) int32_t
-br_fx_master_wow_rate_48_bounded(int32_t value)
-{
-    uint32_t magnitude = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
-    uint32_t scaled = (magnitude * 160u + 73u) / 147u;
-    return value < 0 ? -(int32_t)scaled : (int32_t)scaled;
-}
-#endif
 static inline __attribute__((always_inline)) uint32_t br_fx_rate_phase(uint32_t phase)
 {
-#if BR_FX_NATIVE_RATE_CALIBRATION
-    return (phase * 441u + 160u) / 320u;
-#elif BR_FX_NATIVE_RATE_48K
-    return (phase * 441u + 240u) / 480u;
-#else
     return phase;
-#endif
 }
 /* Global high-pass coefficients (filter 65..127): the track high-pass's law
  * (instrument_filter.c), in float for the master frame's TPT state-variable
@@ -1260,9 +927,7 @@ br_master_hp_coeffs(uint32_t filter, uint32_t resonance, float *g, float *a, flo
     { float g2 = gf * 0.5f;
       br_master_state.hp2_a = 1.41421356f + g2;
       br_master_state.hp2_d = 1.0f / (1.0f + 1.41421356f * g2 + g2 * g2); }
-#if BR_FX_MASTER_STABLE_FASTPATH && BR_FX_MASTER_COEFF_CACHE
     br_master_state.stable_filter_alpha = 1u + filter + 128u * resonance;
-#endif
 }
 #if defined(FM1_DEVICE) && !defined(FX_FAULT_TEST)
 /* RAM -> XIP flash: pi32v2 needs an absolute indirect call. */
@@ -1279,22 +944,11 @@ br_fx_master_q15_float(uint32_t value)
 }
 static inline __attribute__((always_inline)) uint32_t br_fx_tape_alpha_full(void)
 {
-#if BR_FX_NATIVE_RATE_CALIBRATION
-    return 13526u;
-#elif BR_FX_NATIVE_RATE_48K
-    return 9790u;
-#else
     return 10500u;
-#endif
 }
 static inline __attribute__((always_inline)) uint32_t br_fx_tape_alpha_rate2(void)
 {
-#if BR_FX_NATIVE_RATE_CALIBRATION || BR_FX_NATIVE_RATE_48K
-    uint32_t a = br_fx_tape_alpha_full();
-    return 2u * a - ((a * a) >> 15);
-#else
     return 17636u;
-#endif
 }
 
 
@@ -1309,14 +963,9 @@ static uint32_t br_fx_bound(uint32_t x, uint32_t hi)
 /* Exact signed division by 2^shift with C truncation toward zero. */
 static BR_FX_RAM_AUDIO int32_t br_fx_div_pow2(int32_t value, uint32_t shift)
 {
-#if BR_FX_DIV_POW2_BRANCHLESS
     uint32_t sign_mask = 0u - ((uint32_t)value >> 31);
     uint32_t bias = sign_mask & ((1u << shift) - 1u);
     return (value + (int32_t)bias) >> shift;
-#else
-    int32_t bias = value < 0 ? (int32_t)((1u << shift) - 1u) : 0;
-    return (value + bias) >> shift;
-#endif
 }
 
 static inline __attribute__((always_inline)) int32_t
@@ -1350,11 +999,7 @@ static inline __attribute__((always_inline)) int32_t br_fx_delay_write_sat(int32
 /* Loop high-pass corner: 2*pi*60/line_rate in Q12 at storage shift 0 (the line
  * runs at FS/2 with the rate-2 delay). Longer delays store at FS/2^(1+shift);
  * the prepare step squares the complement once per shift to keep the corner. */
-#if BR_FX_DELAY_RATE2
 #define BR_FX_DELAY_HP_ALPHA_Q12 ((60u * 2u * 25736u + FS / 2u) / FS)
-#else
-#define BR_FX_DELAY_HP_ALPHA_Q12 ((60u * 25736u + FS / 2u) / FS)
-#endif
 
 /* echo - LP(echo): a first-order high-pass with its zero at DC and one state
  * word. |echo| <= 32767 (line writes are saturated, TAPE is clipped) and
@@ -1362,7 +1007,6 @@ static inline __attribute__((always_inline)) int32_t br_fx_delay_write_sat(int32
 static inline __attribute__((always_inline)) int32_t
 br_fx_delay_loop_hp(int32_t *state, int32_t echo, uint32_t alpha_q12)
 {
-#if BR_FX_DELAY_LOOP_HPF
     /* Subtract the previous low-pass value: (1 - z^-1) / (1 - (1 - a) z^-1),
      * whose gain rises to 1/(1 - a/2) at Nyquist. The prepare step folds
      * (1 - a/2) into the feedback gain, so the loop gain above the corner is
@@ -1372,10 +1016,6 @@ br_fx_delay_loop_hp(int32_t *state, int32_t echo, uint32_t alpha_q12)
     int32_t lp = *state;
     *state = lp + (((echo * 16 - lp) * (int32_t)alpha_q12) >> 12);
     return echo - (lp >> 4);
-#else
-    (void)state; (void)alpha_q12;
-    return echo;
-#endif
 }
 
 /* Exact signed /3 via a 32x32->64 reciprocal multiply. The quotient formula
@@ -1384,41 +1024,29 @@ br_fx_delay_loop_hp(int32_t *state, int32_t echo, uint32_t alpha_q12)
  * timing confirms the wide multiply beats the core's signed divide. */
 static inline __attribute__((always_inline)) int32_t br_fx_div3(int32_t value)
 {
-#if BR_FX_DIV3_RECIP
     uint32_t magnitude = (uint32_t)value;
     uint32_t quotient;
     if (value < 0) magnitude = 0u - magnitude;
     quotient = (uint32_t)(((uint64_t)magnitude * 0xaaaaaaabu) >> 33);
     return value < 0 ? -(int32_t)quotient : (int32_t)quotient;
-#else
-    return value / 3;
-#endif
 }
 
 /* Exact unsigned /5 through a reciprocal multiply; the formula is exact for
  * all uint32 inputs. Fuzz only calls it after proving its input nonnegative. */
 static inline __attribute__((always_inline)) uint32_t br_fx_div5_u32(uint32_t value)
 {
-#if BR_FX_DIV5_RECIP
     return (uint32_t)(((uint64_t)value * 0xcccccccdu) >> 34);
-#else
-    return value / 5u;
-#endif
 }
 
 /* Exact signed /10 for every int32 value, including INT32_MIN. The wide
  * multiply reciprocal avoids a runtime divider when the target benefits. */
 static inline __attribute__((always_inline)) int32_t br_fx_div10(int32_t value)
 {
-#if BR_FX_DIV10_RECIP
     uint32_t magnitude = (uint32_t)value;
     uint32_t quotient;
     if (value < 0) magnitude = 0u - magnitude;
     quotient = (uint32_t)(((uint64_t)magnitude * 0xcccccccdu) >> 35);
     return value < 0 ? -(int32_t)quotient : (int32_t)quotient;
-#else
-    return value / 10;
-#endif
 }
 
 /* The wow path divides tri*depth by 1016 after cancelling the original
@@ -1427,7 +1055,6 @@ static inline __attribute__((always_inline)) int32_t br_fx_div10(int32_t value)
  * 4161409. Keep the helper safe for other callers with a conservative bound. */
 static inline __attribute__((always_inline)) int32_t br_fx_wow_div1016(int32_t value)
 {
-#if BR_FX_MASTER_WOW_DIV_RECIP
     uint32_t magnitude = (uint32_t)value;
     uint32_t quotient;
     if (value < 0) magnitude = 0u - magnitude;
@@ -1445,26 +1072,12 @@ static inline __attribute__((always_inline)) int32_t br_fx_wow_div1016(int32_t v
                     ((remainder - 381u) >> 31);
     }
     return value < 0 ? -(int32_t)quotient : (int32_t)quotient;
-#else
-    return value / 1016;
-#endif
 }
 
 /* The master-wow caller supplies tri*depth with tri in [-32767,32767] and
  * depth in [0,127]. That gives |product| <= 4161409; the /1016 reciprocal
  * therefore produces |delta| <= 4095. Compose the same exact reciprocals
  * directly so this callsite does not retain the general helper fallbacks. */
-#if BR_FX_MASTER_WOW_BOUNDED_RECIP
-static inline __attribute__((always_inline)) int32_t
-br_fx_master_wow_rate_bounded(int32_t product)
-{
-    uint32_t magnitude = product < 0 ? 0u - (uint32_t)product : (uint32_t)product;
-    uint32_t delta = (uint32_t)(((uint64_t)magnitude * 1082196485u) >> 40);
-    uint32_t numerator = delta * 320u + 220u;
-    uint32_t scaled = (uint32_t)(((uint64_t)numerator * 9739155u) >> 32);
-    return product < 0 ? -(int32_t)scaled : (int32_t)scaled;
-}
-#endif
 
 /* The tail fade is a bounded gain ramp: remaining is below FS/4 and the
  * numerator is at most (FS/4-1)*127. A Q35 reciprocal is exact for the
@@ -1478,7 +1091,7 @@ static inline __attribute__((always_inline)) uint32_t br_fx_tail_gain(uint32_t r
     const uint32_t numerator = remaining * 127u;
     /* ceil(2^32 / 8000) is exact for every legal numerator (0..1,015,873). */
     return (uint32_t)(((uint64_t)numerator * 536871u) >> 32);
-#elif BR_FX_TAIL_GAIN_RECIP && (FS == 44100u || FS == 48000u)
+#elif FS == 44100u || FS == 48000u
     const uint64_t reciprocal = (((uint64_t)1u << 35) + (FS / 4u) - 1u) /
                                 (FS / 4u);
     const uint32_t numerator = remaining * 127u;
@@ -1488,7 +1101,6 @@ static inline __attribute__((always_inline)) uint32_t br_fx_tail_gain(uint32_t r
 #endif
 }
 
-#if BR_FX_STAGE_EMIT_TAIL_BOUNDARY
 /* Caller proves remaining < FS/4, so avoid repeating br_fx_tail_gain's
  * unity-boundary comparison in the StageEmit fade branch. */
 static inline __attribute__((always_inline)) uint32_t
@@ -1498,7 +1110,7 @@ br_fx_tail_gain_below_fade(uint32_t remaining)
     const uint32_t numerator = remaining * 127u;
     /* This helper's caller guarantees remaining < FS/4 (8,000 at 32 kHz). */
     return (uint32_t)(((uint64_t)numerator * 536871u) >> 32);
-#elif BR_FX_TAIL_GAIN_RECIP && (FS == 44100u || FS == 48000u)
+#elif FS == 44100u || FS == 48000u
     const uint64_t reciprocal = (((uint64_t)1u << 35) + (FS / 4u) - 1u) /
                                 (FS / 4u);
     const uint32_t numerator = remaining * 127u;
@@ -1507,7 +1119,6 @@ br_fx_tail_gain_below_fade(uint32_t remaining)
     return (remaining * 127u) / (FS / 4u);
 #endif
 }
-#endif
 
 /* Bounded interpolation for the int16 delay/modulation memories. The delta
  * form uses one product instead of two; its truncation can differ from the
@@ -1515,12 +1126,7 @@ br_fx_tail_gain_below_fade(uint32_t remaining)
 static inline __attribute__((always_inline)) int32_t
 br_fx_interp_q8_i16(int32_t a, int32_t b, uint32_t fraction)
 {
-#if BR_FX_INTERP_DELTA_1MUL
     return a + br_fx_div_pow2((b - a) * (int32_t)fraction, 8u);
-#else
-    return br_fx_div_pow2(a * (int32_t)(256u - fraction) +
-                          b * (int32_t)fraction, 8u);
-#endif
 }
 
 /* The master wow delay stores shaped full-range samples. When both samples
@@ -1531,13 +1137,11 @@ br_fx_interp_q8_i16(int32_t a, int32_t b, uint32_t fraction)
 static inline __attribute__((always_inline)) int32_t
 br_fx_interp_q8_master(int32_t a, int32_t b, uint32_t fraction)
 {
-#if BR_FX_MASTER_INTERP_DELTA_1MUL
     if (fraction <= 255u && a >= -4000000 && a <= 4000000 &&
         b >= -4000000 && b <= 4000000) {
         int32_t delta = b - a;
         return a + br_fx_div_pow2(delta * (int32_t)fraction, 8u);
     }
-#endif
     return br_fx_div_pow2(a * (int32_t)(256u - fraction) +
                           b * (int32_t)fraction, 8u);
 }
@@ -1633,7 +1237,6 @@ br_fx_reverb_lerp_q8_companded(int32_t a, int32_t b, uint32_t fraction)
 }
 
 
-#if BR_FX_PHASER_MUL_Q15_APPROX32
 /* Phaser-only fast path. br_fx_tri() stays in the symmetric range
  * [-32767,32767], so its unsigned coefficient map cannot wrap at the LFO
  * endpoint. Restrict the signed product to q<=32768 as well as |x|<=65535 so
@@ -1647,25 +1250,8 @@ br_fx_mul_q15_phaser_approx32(int32_t x, uint32_t q)
         return (x * (int32_t)q) >> 15;
     return br_fx_mul_q15(x, q);
 }
-#endif
 
-#if BR_FX_PHASER_MUL_Q15_ASR64 && BR_FX_PHASER_MUL_Q15_APPROX32
-/* Alternative phaser code-generation experiment. Match the existing
- * approx32 fast-path domain exactly; outside it, use the exact prior helper.
- * The wide multiply therefore makes no phaser-state or PCM changes. */
-static inline __attribute__((always_inline)) int32_t
-br_fx_mul_q15_phaser_asr64(int32_t x, uint32_t q)
-{
-    if ((uint32_t)x + 65535u <= 131070u && q <= 32768u)
-        return br_fx_mul_q15_asr64_bounded(x, q);
-    return br_fx_mul_q15(x, q);
-}
-#define br_fx_mul_q15_phaser_selected br_fx_mul_q15_phaser_asr64
-#elif BR_FX_PHASER_MUL_Q15_APPROX32
 #define br_fx_mul_q15_phaser_selected br_fx_mul_q15_phaser_approx32
-#else
-#define br_fx_mul_q15_phaser_selected br_fx_mul_q15
-#endif
 
 
 static BR_FX_RAM_AUDIO int32_t br_fx_wet_gain(int32_t x, uint32_t gain)
@@ -1735,6 +1321,17 @@ static BR_FX_MASTER_PREPARE_CODE void br_master_snapshot_ram(void)
     br_master_cached.filter_snap_generation = snap_generation;
 }
 
+#if BR_CAP_WHEELS
+/* SMK-37 mod wheel on the global filter and heat amount: applied to the audio's copy, before the global LFO;
+ * the stored settings never move. */
+static inline uint32_t br_wheel_filter(uint32_t f)
+{ return br_smk_wheel_target == SMK_WHEEL_FILTER ? smk_wheel_filter(f, br_smk_wheel_amount) : f; }
+static inline uint32_t br_wheel_heat(uint32_t a)
+{ return br_smk_wheel_target == SMK_WHEEL_HEAT ? smk_wheel_toward_max(a, br_smk_wheel_amount) : a; }
+#else
+#define br_wheel_filter(f) (f)
+#define br_wheel_heat(a) (a)
+#endif
 /* Pipeline snapshots already contain their own block's modulation. */
 static BR_FX_MASTER_PREPARE_CODE __attribute__((noinline)) void br_master_apply_lfo(void)
 {
@@ -1742,8 +1339,8 @@ static BR_FX_MASTER_PREPARE_CODE __attribute__((noinline)) void br_master_apply_
     if (br_fx_pipeline_controls) return;
 #endif
     uint32_t type = br_global_lfo_value(BR_GLOBAL_TARGET_HEAT_TYPE, br_master_cached.heat_type, BR_HEAT_COUNT - 1u);
-    uint32_t amount = br_global_lfo_value(BR_GLOBAL_TARGET_HEAT_AMOUNT, br_master_cached.heat_amount, 127u);
-    br_master_cached.filter = br_global_lfo_value(BR_GLOBAL_TARGET_FILTER, br_master_cached.filter, 127u);
+    uint32_t amount = br_global_lfo_value(BR_GLOBAL_TARGET_HEAT_AMOUNT, br_wheel_heat(br_master_cached.heat_amount), 127u);
+    br_master_cached.filter = br_global_lfo_value(BR_GLOBAL_TARGET_FILTER, br_wheel_filter(br_master_cached.filter), 127u);
     br_master_cached.resonance = br_global_lfo_value(BR_GLOBAL_TARGET_RESONANCE, br_master_cached.resonance, 127u);
     br_master_cache_heat(type, amount);
 }
@@ -1779,9 +1376,9 @@ void br_fx_capture_pipeline_controls(br_pipeline_controls_t *controls)
         }
     }
     controls->master_fx = br_pipeline_last_master;
-    controls->master_fx.filter = br_global_lfo_value(BR_GLOBAL_TARGET_FILTER, controls->master_fx.filter, 127u);
+    controls->master_fx.filter = br_global_lfo_value(BR_GLOBAL_TARGET_FILTER, br_wheel_filter(controls->master_fx.filter), 127u);
     controls->master_fx.resonance = br_global_lfo_value(BR_GLOBAL_TARGET_RESONANCE, controls->master_fx.resonance, 127u);
-    controls->master_fx.heat_amount = br_global_lfo_value(BR_GLOBAL_TARGET_HEAT_AMOUNT, controls->master_fx.heat_amount, 127u);
+    controls->master_fx.heat_amount = br_global_lfo_value(BR_GLOBAL_TARGET_HEAT_AMOUNT, br_wheel_heat(controls->master_fx.heat_amount), 127u);
     controls->master_fx.heat_type = br_global_lfo_value(BR_GLOBAL_TARGET_HEAT_TYPE, controls->master_fx.heat_type, BR_HEAT_COUNT - 1u);
     controls->reverb_size = (uint8_t)br_global_lfo_value(BR_GLOBAL_TARGET_REVERB_SIZE, br_master.reverb_size, 127u);
     controls->reverb_decay = (uint8_t)br_global_lfo_value(BR_GLOBAL_TARGET_REVERB_DECAY, br_master.reverb_decay, 127u);
@@ -1799,7 +1396,6 @@ static BR_FX_RAM_AUDIO uint32_t br_master_slew(uint32_t current, uint32_t target
     return current;
 }
 
-#if BR_FX_MASTER_Q15_MIX_GAIN
 #if BR_FX_MASTER_Q15_MIX_GAIN_TEST_COUNTERS
 static uint32_t br_master_q15_fast_calls;
 static uint32_t br_master_q15_fallback_calls;
@@ -1832,7 +1428,6 @@ br_master_q15_mix(int32_t delta, uint32_t mix, uint32_t gain_q15)
 #endif
     return br_fx_blend127_wide(delta, mix);
 }
-#endif
 
 #if BR_FX_FEEDFORWARD_Q15_ASR64
 static inline __attribute__((always_inline)) int32_t
@@ -1865,29 +1460,21 @@ br_master_wet_gain_feedforward_asr64(int32_t x, uint32_t gain)
 #include "instrument_compressor.c"
 
 static BR_FX_RAM_AUDIO int32_t br_master_shape(int32_t input, uint32_t saturation
-#if BR_FX_MASTER_COEFF_CACHE
     , uint32_t saturation_gain
-#endif
     )
 {
     int32_t x = input;
     if (saturation) {
-#if BR_FX_MASTER_COEFF_CACHE
         uint32_t gain = saturation_gain;
-#else
-        uint32_t gain = 128u + saturation * 4u;
-#endif
         int32_t dry = x;
         x = x < -65535 ? -65535 : x > 65535 ? 65535 : x;
         x = br_fx_div_pow2(x * (int32_t)gain, 7u);
         x = x < -65535 ? -65535 : x > 65535 ? 65535 : x;
         x = br_fx_softclip(x);
-#if BR_FX_MASTER_Q15_MIX_GAIN
         if (br_master_saturation_mix_gain_q15)
             x = dry + br_master_q15_mix(x - dry, saturation,
                                         br_master_saturation_mix_gain_q15);
         else
-#endif
         x = dry + br_fx_blend127_wide(x - dry, saturation);
     }
     return x;
@@ -1915,13 +1502,11 @@ static BR_FX_RAM_AUDIO int32_t br_master_bit_blend(int32_t dry, int32_t wet,
     int64_t mixed;
     if (!amount) return dry;
     if (amount >= 127u) return wet;
-#if BR_FX_MASTER_Q15_MIX_GAIN
     if (br_master_bit_mix_gain_q15 &&
         delta >= INT32_MIN && delta <= INT32_MAX)
         mixed = br_master_q15_mix((int32_t)delta, amount,
                                   br_master_bit_mix_gain_q15);
     else
-#endif
     if (delta >= INT32_MIN && delta <= INT32_MAX)
         mixed = br_fx_blend127_wide((int32_t)delta, amount);
     else
@@ -1935,13 +1520,6 @@ static BR_FX_RAM_AUDIO int32_t br_master_bit_blend(int32_t dry, int32_t wet,
 /* Measured on the unit (builds 1577 and 1579): caching the two divides alone saves
  * nothing; the 10 % BITCRUSH gain came from a 32-bit blend that cost about 300 B of
  * RAM code, which was given back. Off: the original code. */
-#ifndef BR_FX_MASTER_BIT_CACHE
-#define BR_FX_MASTER_BIT_CACHE 0
-#endif
-#if BR_FX_MASTER_BIT_CACHE
-static uint32_t br_master_bit_amount_cached = 0xffffffffu;
-static uint32_t br_master_bit_shift_cached, br_master_bit_period_cached;
-#endif
 /* One shared hold clock keeps the stereo sample-and-hold phase aligned.
  * Magnitude rounding makes the quantizer sign-symmetric, so silence has no
  * injected DC and identical L/R input remains identical. */
@@ -1956,19 +1534,8 @@ void br_master_bit_process(int32_t stereo[2], uint32_t amount)
         br_master_state.bit_hold[0] = br_master_state.bit_hold[1] = 0;
         return;
     }
-#if BR_FX_MASTER_BIT_CACHE
-    /* The two divides only change with the knob: cache them on the amount. */
-    if (amount != br_master_bit_amount_cached) {
-        br_master_bit_amount_cached = amount;
-        br_master_bit_shift_cached = 1u + (amount * 7u + 63u) / 127u;
-        br_master_bit_period_cached = 1u + (amount * 31u + 63u) / 127u;
-    }
-    shift = br_master_bit_shift_cached;
-    period = br_master_bit_period_cached;
-#else
     shift = 1u + (amount * 7u + 63u) / 127u;
     period = 1u + (amount * 31u + 63u) / 127u;
-#endif
     if (br_master_state.bit_hold_count >= period)
         br_master_state.bit_hold_count = 0u;
     if (!br_master_state.bit_hold_count) {
@@ -2087,7 +1654,6 @@ static BR_FX_MASTER_PREPARE_CODE uint32_t br_master_fx_begin_block(uint32_t n)
     BR_FX_MASTER_PREPARE_INVOKE(br_master_snapshot_ram);
     BR_FX_MASTER_PREPARE_INVOKE(br_master_apply_lfo);
     br_gf_apply(n);
-#if BR_FX_MASTER_STABLE_FASTPATH
     br_master_state.controls_stable =
         br_master_state.filter == br_master_cached.filter &&
         br_master_state.heat_type == br_master_cached.heat_type &&
@@ -2095,7 +1661,6 @@ static BR_FX_MASTER_PREPARE_CODE uint32_t br_master_fx_begin_block(uint32_t n)
         br_master_state.saturation == br_master_cached.saturation &&
         br_master_state.wow == br_master_cached.wow &&
         br_master_state.resonance == br_master_cached.resonance;
-#if BR_FX_MASTER_Q15_MIX_GAIN
     br_master_saturation_mix_gain_q15 = 0u;
     br_master_wow_mix_gain_q15 = 0u;
     br_master_bit_mix_gain_q15 = 0u;
@@ -2110,13 +1675,9 @@ static BR_FX_MASTER_PREPARE_CODE uint32_t br_master_fx_begin_block(uint32_t n)
             br_master_bit_mix_gain_q15 =
                 br_master_q15_mix_gain(br_master_state.heat_amount);
     }
-#endif
     if (br_master_state.controls_stable) {
-#if BR_FX_MASTER_WOW_PHASE_CACHE
         br_master_state.stable_wow_phase_inc =
             br_fx_rate_phase(18000u + br_master_state.wow * 1200u);
-#endif
-#if BR_FX_MASTER_COEFF_CACHE
         uint32_t saturation = br_master_state.saturation;
         /* High-pass cache: resonance_alpha = g, resonance_mix = q + g,
          * filter_damping = d; stable_filter_alpha = the (filter, resonance) key. */
@@ -2127,9 +1688,7 @@ static BR_FX_MASTER_PREPARE_CODE uint32_t br_master_fx_begin_block(uint32_t n)
                                 &br_master_state.stable_resonance_mix,
                                 &br_master_state.stable_filter_damping);
         br_master_state.stable_saturation_gain = 128u + saturation * 4u;
-#endif
     }
-#endif
     /* Once neutral, the master path has no per-sample state to advance.
      * A 63 <-> 64 filter change settles on the first sample in either path. */
     if ((br_master_cached.filter == 63u || br_master_cached.filter == 64u) &&
@@ -2389,31 +1948,36 @@ static __attribute__((noinline)) uint32_t br_master_ladder_block(int32_t *stereo
 #endif
 #endif
 
+#define BR_MASTER_WOW_RANGE_REMAINDER_ACTIVE 0
+#define BR_MASTER_WOW_FRAME_ARG
+#define BR_MASTER_WOW_FRAME_NULL
+#define BR_MASTER_WOW_FRAME_LOCAL
+#define BR_MASTER_CENTER_FRAME_ARG
+#define BR_MASTER_CENTER_FRAME_NULL
+#define BR_MASTER_CENTER_FRAME_LOCAL(clean)
+#define BR_MASTER_FRAME_CALL(stereo) br_master_fx_process_frame((stereo) BR_MASTER_CENTER_FRAME_NULL BR_MASTER_WOW_FRAME_NULL)
+#define BR_MASTER_FRAME_RANGE_CALL(stereo, clean) br_master_fx_process_frame((stereo) BR_MASTER_CENTER_FRAME_LOCAL(clean) BR_MASTER_WOW_FRAME_LOCAL)
 #if BR_FX_MASTER_FRAME_INLINE_FINISH
-static inline __attribute__((always_inline)) void br_master_fx_process_frame(int32_t *stereo)
+static inline __attribute__((always_inline)) void br_master_fx_process_frame(int32_t *stereo BR_MASTER_CENTER_FRAME_ARG BR_MASTER_WOW_FRAME_ARG)
 #else
-static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
+static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo BR_MASTER_CENTER_FRAME_ARG BR_MASTER_WOW_FRAME_ARG)
 #endif
 {
     uint32_t ch;
-#if BR_FX_MASTER_STABLE_FASTPATH
     uint32_t filter, saturation, wow, resonance;
     if (!br_master_state.controls_stable
-#if BR_FX_MASTER_MIDBLOCK_SETTLED
         && (br_master_state.filter != br_master_cached.filter ||
             br_master_state.heat_type != br_master_cached.heat_type ||
             br_master_state.heat_amount != br_master_cached.heat_amount ||
             br_master_state.saturation != br_master_cached.saturation ||
             br_master_state.wow != br_master_cached.wow ||
             br_master_state.resonance != br_master_cached.resonance)
-#endif
         ) {
         br_master_state.filter = br_master_slew(
             br_master_state.filter, br_master_cached.filter);
         br_master_heat_advance();
         br_master_state.resonance = br_master_slew(
             br_master_state.resonance, br_master_cached.resonance);
-#if BR_FX_MASTER_COEFF_CACHE
         br_master_state.stable_saturation_gain =
             128u + br_master_state.saturation * 4u;
         if (br_master_state.filter > 64u && br_master_state.stable_filter_alpha !=
@@ -2422,36 +1986,15 @@ static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
                                        &br_master_state.stable_resonance_alpha,
                                        &br_master_state.stable_resonance_mix,
                                        &br_master_state.stable_filter_damping);
-#endif
     }
     filter = br_master_state.filter;
     saturation = br_master_state.saturation;
     wow = br_master_state.wow;
     resonance = br_master_state.resonance;
-#else
-    uint32_t filter = br_master_state.filter =
-        br_master_slew(br_master_state.filter, br_master_cached.filter);
-    br_master_heat_advance();
-    uint32_t saturation = br_master_state.saturation;
-    uint32_t wow = br_master_state.wow;
-    uint32_t resonance = br_master_state.resonance =
-        br_master_slew(br_master_state.resonance, br_master_cached.resonance);
-#endif
-#if BR_FX_MASTER_COEFF_CACHE
-#if BR_FX_MASTER_STABLE_FASTPATH
     uint32_t saturation_gain = br_master_state.stable_saturation_gain;
-#else
-    uint32_t saturation_gain = 128u + saturation * 4u;
-#endif
-#endif
-#if BR_FX_MASTER_STABLE_FASTPATH && BR_FX_MASTER_COEFF_CACHE
     float hp_d = br_master_state.stable_filter_damping;
     float hp_g = br_master_state.stable_resonance_alpha;
     float hp_a = br_master_state.stable_resonance_mix;
-#else
-    float hp_g = 0.0f, hp_a = 0.0f, hp_d = 0.0f;
-    if (filter > 64u) BR_MASTER_HP_COEFFS_INVOKE(filter, resonance, &hp_g, &hp_a, &hp_d);
-#endif
     int32_t input[2], filtered[2], shaped[2], result[2];
     int32_t peak;
     input[0] = stereo[0]; input[1] = stereo[1];
@@ -2514,9 +2057,7 @@ static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
     }
     for (ch = 0; ch < 2u; ++ch)
         shaped[ch] = br_master_shape(filtered[ch], saturation
-#if BR_FX_MASTER_COEFF_CACHE
             , saturation_gain
-#endif
             );
 
     if (br_master_state.heat_type == BR_HEAT_BIT)
@@ -2527,27 +2068,20 @@ static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
         if (br_fx_abs(shaped[1]) > wow_peak) wow_peak = br_fx_abs(shaped[1]);
         if (wow && wow_peak > 2) br_master_state.wow_tail = br_fx_rate_samples(256u);
         else if (br_master_state.wow_tail) --br_master_state.wow_tail;
-#if BR_FX_MASTER_WOW_PHASE_CACHE
         br_master_state.wow_phase += br_master_state.controls_stable ?
             br_master_state.stable_wow_phase_inc :
             br_fx_rate_phase(18000u + wow * 1200u);
-#else
-        br_master_state.wow_phase += br_fx_rate_phase(18000u + wow * 1200u);
-#endif
         {
             int32_t tri = br_fx_tri(br_master_state.wow_phase);
-#if BR_FX_MASTER_WOW_BOUNDED_RECIP
-            int32_t delta_q8 = br_fx_master_wow_rate_bounded(
-                tri * (int32_t)wow);
-#elif BR_FX_NATIVE_RATE_48K && BR_FX_MASTER_WOW_DIV_RECIP
-            int32_t delta_q8 = br_fx_master_wow_rate_48_bounded(
-                br_fx_wow_div1016(tri * (int32_t)wow));
-#elif BR_FX_MASTER_WOW_DIV_RECIP
-            int32_t delta_q8 = br_fx_rate_signed(
-                br_fx_wow_div1016(tri * (int32_t)wow));
+#if BR_MASTER_WOW_RANGE_REMAINDER_ACTIVE
+            int32_t delta_q8;
+            if (wow_cache && wow <= 127u && tri >= -32767 && tri <= 32767)
+                delta_q8 = br_master_wow_range_delta(wow_cache, tri, wow);
+            else
+                delta_q8 = br_fx_rate_signed(br_fx_wow_div1016(tri * (int32_t)wow));
 #else
             int32_t delta_q8 = br_fx_rate_signed(
-                tri * (int32_t)wow * 16 / 16256);
+                br_fx_wow_div1016(tri * (int32_t)wow));
 #endif
             int32_t delay_q8 = (int32_t)br_fx_rate_q8(64u * 256u) + delta_q8;
             uint32_t delay = (uint32_t)delay_q8 >> 8;
@@ -2579,7 +2113,6 @@ static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
                 b = br_master_state.wow_valid_samples > delay ?
                     br_master_wow_line[ch][(read_pos - 1u) & 255u] : 0;
                 delayed = br_fx_interp_q8_master(a, b, frac);
-#if BR_FX_MASTER_Q15_MIX_GAIN
                 if (br_master_wow_mix_gain_q15)
 #if BR_FX_FEEDFORWARD_Q15_ASR64
                     wet = br_master_q15_mix_feedforward_asr64(
@@ -2589,7 +2122,6 @@ static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
                                             br_master_wow_mix_gain_q15);
 #endif
                 else
-#endif
                 wet = br_fx_blend127_wide(delayed - shaped[ch], wow);
 #if BR_FX_FEEDFORWARD_Q15_ASR64
                 result[ch] = shaped[ch] +
@@ -2614,6 +2146,104 @@ static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
     stereo[1] = result[1];
 }
 
+#if BR_FX_MASTER_CENTER_WOW_XIP && BR_FX_FINISH_MASTER_STREAM && BR_FX_FEEDFORWARD_Q15_ASR64 && !BR_FX_MASTER_Q15_MIX_GAIN_TEST_COUNTERS && !BR_FX_MASTER_WOW_RANGE_REMAINDER && !BR_FX_MASTER_CENTER_CLEAR_ONCE && !BR_FX_MASTER_CENTER_BIT_FASTPATH && FS == 44100u
+#define BR_MASTER_CENTER_WOW_XIP_ACTIVE 1
+#if defined(FM1_DEVICE) && !defined(FX_FAULT_TEST)
+#define BR_MASTER_XIP_WIDE(delta, mix) \
+    ({ __typeof__(&br_fx_blend127_wide) volatile target_ = &br_fx_blend127_wide; target_((delta), (mix)); })
+#else
+#define BR_MASTER_XIP_WIDE(delta, mix) br_fx_blend127_wide((delta), (mix))
+#endif
+static inline __attribute__((always_inline)) int32_t br_master_interp_div8(int32_t value)
+{
+    uint32_t bias = (0u - ((uint32_t)value >> 31)) & 255u;
+    return (value + (int32_t)bias) >> 8;
+}
+static inline __attribute__((always_inline)) int32_t br_master_xip_div7(int32_t value)
+{
+    uint32_t bias = (0u - ((uint32_t)value >> 31)) & 127u;
+    return (value + (int32_t)bias) >> 7;
+}
+static inline __attribute__((always_inline)) int32_t br_master_xip_mix(int32_t delta, uint32_t mix, uint32_t gain)
+{
+    if (!mix) return 0;
+    if (mix >= 127u) return delta;
+    if ((uint32_t)delta + 65535u <= 131070u) {
+        int32_t product = delta * (int32_t)gain;
+        return (product + ((int32_t)(0u - ((uint32_t)product >> 31)) & 32767)) >> 15;
+    }
+    return BR_MASTER_XIP_WIDE(delta, mix);
+}
+static inline __attribute__((always_inline)) int32_t br_master_xip_shape(int32_t input, uint32_t saturation, uint32_t gain)
+{
+    int32_t x = input, dry = input;
+    x = x < -65535 ? -65535 : x > 65535 ? 65535 : x;
+    x = br_master_xip_div7(x * (int32_t)gain);
+    x = x < -65535 ? -65535 : x > 65535 ? 65535 : x;
+    x = br_fx_softclip_table_bounded(x);
+    if (br_master_saturation_mix_gain_q15)
+        return dry + br_master_xip_mix(x - dry, saturation, br_master_saturation_mix_gain_q15);
+    return dry + BR_MASTER_XIP_WIDE(x - dry, saturation);
+}
+static inline __attribute__((always_inline)) int32_t br_master_xip_interp(int32_t a, int32_t b, uint32_t f)
+{
+    if (f <= 255u && a >= -4000000 && a <= 4000000 && b >= -4000000 && b <= 4000000)
+        return a + br_master_interp_div8((b - a) * (int32_t)f);
+    return br_master_interp_div8(a * (int32_t)(256u - f) + b * (int32_t)f);
+}
+#if defined(BR_FX_MASTER_CENTER_WOW_XIP_TEST)
+static uint32_t br_master_center_wow_xip_hits;
+#endif
+/* Called from the resident range through an absolute pointer. */
+static __attribute__((noinline)) void br_master_center_wow_xip(int32_t *stereo, uint32_t first, uint32_t end)
+{
+    const uint32_t wow = br_master_state.wow;
+    uint32_t phase = br_master_state.wow_phase, pos = br_master_state.wow_pos;
+    uint32_t valid = br_master_state.wow_valid_samples, tail = br_master_state.wow_tail, i;
+#if defined(BR_FX_MASTER_CENTER_WOW_XIP_TEST)
+    ++br_master_center_wow_xip_hits;
+#endif
+    br_master_state.filter_tail = 0u;
+    br_master_state.low[0] = br_master_state.low[1] = 0;
+    br_master_state.svf_low[0] = br_master_state.svf_low[1] = 0;
+    br_master_state.band[0] = br_master_state.band[1] = 0;
+    br_master_state.hp2_low[0] = br_master_state.hp2_low[1] = 0;
+    br_master_state.hp2_band[0] = br_master_state.hp2_band[1] = 0;
+    for (i = first; i < end; ++i) {
+        int32_t shaped[2], result[2], peak, delta_q8;
+        uint32_t delay, frac, read_pos, gain, ch, x;
+        shaped[0] = br_master_xip_shape(stereo[2u * i], wow, br_master_state.stable_saturation_gain);
+        shaped[1] = br_master_xip_shape(stereo[2u * i + 1u], wow, br_master_state.stable_saturation_gain);
+        peak = shaped[0] < 0 ? -shaped[0] : shaped[0];
+        { int32_t b = shaped[1] < 0 ? -shaped[1] : shaped[1]; if (b > peak) peak = b; }
+        if (peak > 2) tail = br_fx_rate_samples(256u); else if (tail) --tail;
+        phase += br_master_state.stable_wow_phase_inc;
+        x = phase >> 16;
+        delta_q8 = br_fx_wow_div1016((x < 32768u ? (int32_t)(x * 2u) - 32767 :
+                                     98303 - (int32_t)(x * 2u)) * (int32_t)wow);
+        delta_q8 += 64 * 256;
+        delay = (uint32_t)delta_q8 >> 8; frac = (uint32_t)delta_q8 & 255u;
+        read_pos = (pos - delay) & 255u;
+        gain = tail >= 64u ? 127u : tail * 127u / 64u;
+        for (ch = 0u; ch < 2u; ++ch) {
+            int32_t a, b, delayed, wet;
+            br_master_wow_line[ch][pos] = shaped[ch];
+            a = valid >= delay ? br_master_wow_line[ch][read_pos] : 0;
+            b = valid > delay ? br_master_wow_line[ch][(read_pos - 1u) & 255u] : 0;
+            delayed = br_master_xip_interp(a, b, frac);
+            wet = br_master_q15_mix_feedforward_asr64(delayed - shaped[ch], br_master_wow_mix_gain_q15);
+            result[ch] = shaped[ch] + br_master_wet_gain_feedforward_asr64(wet, gain);
+        }
+        pos = (pos + 1u) & 255u; if (valid < 256u) ++valid;
+        stereo[2u * i] = result[0]; stereo[2u * i + 1u] = result[1];
+    }
+    br_master_state.wow_phase = phase; br_master_state.wow_pos = pos;
+    br_master_state.wow_valid_samples = valid; br_master_state.wow_tail = tail;
+}
+#else
+#define BR_MASTER_CENTER_WOW_XIP_ACTIVE 0
+#endif
+
 #if BR_FX_FINISH_MASTER_STREAM
 /* Keep one copy of the sizeable always-inline per-frame kernel. The serial
  * fallback calls this once for the block; the stream worker calls it once per
@@ -2622,14 +2252,19 @@ static BR_FX_RAM_AUDIO void br_master_fx_process_frame(int32_t *stereo)
  * zero input produces exactly zero output, so it is skipped. Measured on the unit with an off-centre filter
  * and HEAT on, the master section was most of the idle load. Only the WOW and bit-hold phases stop advancing
  * while skipped, which changes nothing audible. */
-#ifndef BR_FX_MASTER_SILENT_SKIP
-#define BR_FX_MASTER_SILENT_SKIP 1
+#ifndef BR_FX_MASTER_SKIP_CENTER_LADDER
+#define BR_FX_MASTER_SKIP_CENTER_LADDER 0
+#endif
+#if BR_FX_MASTER_SKIP_CENTER_LADDER != 0 && BR_FX_MASTER_SKIP_CENTER_LADDER != 1
+#error "BR_FX_MASTER_SKIP_CENTER_LADDER must be 0 or 1"
+#endif
+#if defined(BR_FX_MASTER_SKIP_CENTER_LADDER_TEST) && BR_FX_MASTER_SKIP_CENTER_LADDER
+static uint32_t br_master_skip_center_ladder_hits;
 #endif
 static BR_FX_RAM_AUDIO __attribute__((noinline)) void
 br_master_fx_process_range(int32_t *stereo, uint32_t first, uint32_t end)
 {
     uint32_t i;
-#if BR_FX_MASTER_SILENT_SKIP
     /* The ladder needs no test here: it only holds state while filter_tail
      * runs, and br_master_ladder_frame zeroes it when the tail expires. */
     if (!br_master_state.filter_tail && !br_master_state.wow_tail &&
@@ -2643,15 +2278,47 @@ br_master_fx_process_range(int32_t *stereo, uint32_t first, uint32_t end)
         for (i = 2u * first; i < 2u * end; ++i) any |= stereo[i];
         if (!any) return;
     }
+#if BR_MASTER_CENTER_WOW_XIP_ACTIVE
+    if (first < end && br_master_state.controls_stable &&
+        (br_master_state.filter == 63u || br_master_state.filter == 64u) &&
+        br_master_state.heat_type == BR_HEAT_WOW && br_master_state.wow &&
+        br_master_state.wow <= 127u && br_master_state.saturation == br_master_state.wow &&
+        br_master_state.heat_amount == br_master_state.wow &&
+        br_master_state.stable_saturation_gain == 128u + br_master_state.wow * 4u &&
+        br_master_wow_mix_gain_q15 && br_master_state.wow_tail
+#if BR_FILTER_LADDER
+        && !br_master_state.ladder_pre && !br_master_state.ladder[0].mix && !br_master_state.ladder[1].mix
+#endif
+        ) {
+#if defined(FM1_DEVICE) && !defined(FX_FAULT_TEST)
+        __typeof__(&br_master_center_wow_xip) volatile xip_ = &br_master_center_wow_xip;
+        xip_(stereo, first, end);
+#else
+        br_master_center_wow_xip(stereo, first, end);
+#endif
+        return;
+    }
 #endif
 #if BR_FILTER_LADDER
 #if BR_MASTER_SPLIT_CORES
     if (br_master_state.ladder_pre != 2u) /* 2: both channels were filtered by br_master_split_* */
 #endif
+#if BR_FX_MASTER_SKIP_CENTER_LADDER
+    /* The callee returns 0 before touching state whenever filter >= 63. */
+    if (br_master_state.filter >= 63u) {
+        br_master_state.ladder_pre = 0u;
+#if defined(BR_FX_MASTER_SKIP_CENTER_LADDER_TEST)
+        ++br_master_skip_center_ladder_hits;
+#endif
+    } else
+#endif
     br_master_state.ladder_pre = BR_MASTER_LADDER_BLOCK_INVOKE(&stereo[2u * first], end - first);
 #endif
+#if BR_MASTER_WOW_RANGE_REMAINDER_ACTIVE
+    br_master_wow_range_cache_t wow_cache = {0};
+#endif
     for (i = first; i < end; ++i)
-        br_master_fx_process_frame(&stereo[2u * i]);
+        BR_MASTER_FRAME_RANGE_CALL(&stereo[2u * i], center_clean);
 #if BR_FILTER_LADDER
     br_master_state.ladder_pre = 0u;
 #endif
@@ -2661,9 +2328,7 @@ br_master_fx_process_range(int32_t *stereo, uint32_t first, uint32_t end)
 /* Master output limiter: the last thing done to the summed stereo mix before
  * master volume (the hard clip there stays as the backstop). Once per block:
  * peak over both channels, target gain T/peak (one divide), attack within the
- * block by a linear per-sample ramp from the previous gain, release about
- * 150 ms (5/128 of the cut per 256-frame block, plus 8 so it ends at exactly
- * unity). One gain for both channels keeps the stereo image. A soft knee then
+ * block by a linear per-sample ramp from the previous gain. One gain for both channels keeps the stereo image. A soft knee then
  * catches the first block's overshoot: linear up to 24576, quadratic above,
  * reaching 32767 at 40960 and never more. A block whose peak is <= 24576 at
  * unity gain is left untouched (bit-identical), after one peak scan. */
@@ -2845,7 +2510,7 @@ static BR_FX_RAM_AUDIO void br_master_fx_process(int32_t *stereo, uint32_t n)
 {
     uint32_t i;
     if (!BR_FX_MASTER_PREPARE_TARGET(br_master_fx_begin_block)(n)) return;
-    for (i = 0; i < n; ++i) br_master_fx_process_frame(&stereo[2u * i]);
+    for (i = 0; i < n; ++i) BR_MASTER_FRAME_CALL(&stereo[2u * i]);
 }
 #endif
 
@@ -2904,19 +2569,6 @@ static BR_FX_RAM_AUDIO int32_t br_fx_softclip(int32_t x)
     return br_fx_softclip_table_bounded(x);
 }
 
-#if !BR_FX_DELAY_RATE2   /* the rate-2 TAPE saturates on the write instead */
-/* Same rational curve as br_fx_softclip, with an algebraic wide-input path.
- * Tape can inherit expanded state when the user switches delay engines. */
-static BR_FX_RAM_AUDIO int32_t br_fx_delay_softclip(int32_t x)
-{
-    uint32_t magnitude = x < 0 ? (uint32_t)(-(int64_t)x) : (uint32_t)x;
-    if (magnitude <= 65535u) return br_fx_softclip(x);
-    uint32_t denominator = magnitude + 32767u;
-    uint32_t correction = (1073676289u + denominator - 1u) / denominator;
-    int32_t result = 32767 - (int32_t)correction;
-    return x < 0 ? -result : result;
-}
-#endif
 
 /* Symmetric triangle keeps both endpoints inside [-32767,32767]. */
 static BR_FX_RAM_AUDIO int32_t br_fx_tri(uint32_t phase)
@@ -2981,7 +2633,6 @@ static BR_FX_RAM_AUDIO uint32_t br_fx_mod_delay_q8(uint32_t base_q8, uint32_t sp
 static BR_FX_RAM_AUDIO int32_t br_fx_mod(br_fx_track_t *st, uint32_t p, int32_t input,
                          const br_fx_controls_t *c)
 {
-#if BR_FX_MOD_RATE2
     uint32_t engine = c->mod_engine;
     uint32_t depth = c->mod_depth;
     uint32_t mix = c->mod_mix;
@@ -3057,52 +2708,6 @@ static BR_FX_RAM_AUDIO int32_t br_fx_mod(br_fx_track_t *st, uint32_t p, int32_t 
     st->mod_rate2_phase = 0u;
     return mix ? input + BR_FX_BLEND127((reconstructed - input), mix, c->mod_mix_gain)
                : input;
-#else
-    uint32_t engine = c->mod_engine;
-    uint32_t depth = c->mod_depth;
-    uint32_t mix = c->mod_mix;
-    uint32_t phase = st->lfo_phase;
-    int32_t wet = input;
-    uint32_t delay_q8, read_pos, frac;
-    int32_t sample_a, sample_b;
-    st->lfo_phase += c->mod_lfo_inc;
-    if (engine == BR_MOD_PHASER) {
-        uint32_t i;
-        int32_t tri = br_fx_tri(phase);
-        int32_t a = 3500 + (int32_t)((((uint32_t)(tri + 32767)) * (5000u + depth * 110u)) >> 16);
-        wet = input;
-        for (i = 0; i < 4u; ++i) {
-            int32_t y = st->phase_state[i] -
-                br_fx_mul_q15_phaser_selected(wet, (uint32_t)a);
-            st->phase_state[i] = br_fx_clip_ram(
-                wet + br_fx_mul_q15_phaser_selected(y, (uint32_t)a), -65535, 65535);
-            wet = y;
-        }
-    } else {
-        br_mod_line[p][st->mod_pos] = br_fx_clip16_ram(input);
-        /* A zero mix still advances the ring so later live enable starts from
-         * the same history, but it cannot affect the output. Avoid the two
-         * interpolation reads and arithmetic in that case. */
-        if (!mix) {
-            st->mod_pos = (st->mod_pos + 1u) & (BR_FX_MOD_SAMPLES - 1u);
-            return input;
-        }
-        delay_q8 = br_fx_mod_delay_q8(c->mod_base_q8, c->mod_span,
-                                      br_fx_tri(phase));
-        if (delay_q8 >= BR_FX_MOD_SAMPLES * 256u) delay_q8 = (BR_FX_MOD_SAMPLES - 1u) * 256u;
-        read_pos = (st->mod_pos - (delay_q8 >> 8)) & (BR_FX_MOD_SAMPLES - 1u);
-        frac = delay_q8 & 255u;
-        sample_a = br_mod_line[p][read_pos];
-        sample_b = br_mod_line[p][(read_pos - 1u) & (BR_FX_MOD_SAMPLES - 1u)];
-        wet = br_fx_interp_q8_i16(sample_a, sample_b, frac);
-        if (engine == BR_MOD_FLANGE) wet -= br_fx_div_pow2(input, 1u);
-        st->mod_pos = (st->mod_pos + 1u) & (BR_FX_MOD_SAMPLES - 1u);
-    }
-    /* Phaser state above remains warm while bypassed; only its zero-weight
-     * output mix is unnecessary. */
-    if (!mix) return input;
-    return input + BR_FX_BLEND127((wet - input), mix, c->mod_mix_gain);
-#endif
 }
 
 /* FEEDBACK: Q15 loop gain with the repeats to -60 dB growing geometrically,
@@ -3158,7 +2763,7 @@ static BR_FX_RAM_AUDIO uint32_t br_fx_delay_samples_ram(uint32_t value)
     return delay >= BR_FX_DELAY_FULL_SAMPLES ? BR_FX_DELAY_FULL_SAMPLES - 1u : delay;
 }
 
-#if BR_FX_DELAY_RATE2 && BR_FX_DELAY_MAX_SHIFT
+#if BR_FX_DELAY_MAX_SHIFT
 /* A TIME or tempo change that needs another storage rate keeps a ringing
  * tail: the line is resampled in place (oldest at delay_pos) instead of
  * cleared. Slower storage: each 2^k old samples are averaged into the newest
@@ -3268,7 +2873,6 @@ br_fx_prepare_track_controls(uint32_t p, const br_sound_t *s,
             br_fx_bound_ram(cfg->delay_feedback, 127u))
             c->delay_tail_hold = c->delay_time + BR_FX_TAIL_SAMPLES;
         c->delay_storage_shift = 0u;
-#if BR_FX_DELAY_RATE2
         while (c->delay_storage_shift < BR_FX_DELAY_MAX_SHIFT &&
                c->delay_time > (BR_FX_DELAY_SAMPLES << (c->delay_storage_shift + 1u)))
             ++c->delay_storage_shift;
@@ -3309,14 +2913,17 @@ br_fx_prepare_track_controls(uint32_t p, const br_sound_t *s,
         /* A ringing line is resampled rather than cleared (the kernel's reset
          * then sees no change); a silent one is simply reset by the kernel.
          * Lines lent to polyphonic voices are never touched. */
+#if BR_FX_GLOBAL_DELAY
+        if (p == 0u && !(br_fx_delay_lent & 1u) &&
+            c->delay_storage_shift != br_gd_state.delay_storage_shift && br_gd_state.delay_ring)
+            br_fx_delay_storage_convert(&br_gd_state, BR_PARTS, c->delay_storage_shift);
+#else
         if (c->delay_storage_shift != br_fx_track[p].delay_storage_shift &&
             br_fx_track[p].delay_ring
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
             && !(br_fx_poly_mode && p != br_fx_poly_part)
-#endif
             )
             br_fx_delay_storage_convert(&br_fx_track[p], p, c->delay_storage_shift);
-#endif
+#endif /* BR_FX_GLOBAL_DELAY */
 #endif
         {
             /* TAPE loses a little more low end per pass: 120 Hz instead of 60. */
@@ -3331,21 +2938,15 @@ br_fx_prepare_track_controls(uint32_t p, const br_sound_t *s,
             c->delay_tap[i - 1u] = d < 1u ? 1u : d;
         }
         c->delay_feedback = br_fx_delay_feedback_law(cfg->delay_feedback);
-#if BR_FX_DELAY_LOOP_HPF
         c->delay_feedback = (c->delay_feedback * (8192u - c->delay_hp_alpha)) >> 13;
-#endif
         {
             /* GLITCH hold and quantizer step rise with the TIME entry, never
              * jumping between neighbours: 1..8 samples (44.1 kHz units), 2..256. */
             uint32_t g = br_part_pending[p].delay_short ? 0u :
                 br_fx_delay_note_of(cfg->delay_time) * 7u / (BR_FX_DELAY_NOTE_COUNT - 1u);
             c->glitch_hold = (uint16_t)br_fx_rate_samples(1u + g);
-#if BR_FX_DELAY_RATE2
             /* The line holds a quarter of the track bus: the same steps in bus units. */
             c->glitch_step = (uint16_t)((2u << g) >> 2 ? (2u << g) >> 2 : 1u);
-#else
-            c->glitch_step = (uint16_t)(2u << g);
-#endif
         }
         c->reverb_wet = br_fx_send_taper(s->reverb);   /* SEND to the shared reverb */
         {
@@ -3357,12 +2958,7 @@ br_fx_prepare_track_controls(uint32_t p, const br_sound_t *s,
         c->mod_feedback = br_fx_bound_ram(br_part_pending[p].mod_feedback, 127u);
         c->mod_depth = br_fx_bound_ram(cfg->mod_depth, 127u);
         c->mod_mix = br_fx_bound_ram(cfg->mod_mix, 127u);
-#if BR_FX_Q15_MIX_GAIN
         c->mod_mix_gain = (uint16_t)((c->mod_mix * 32768u + 63u) / 127u);
-#elif BR_FX_FLOAT_MIX_GAIN
-        c->mod_mix_gain = c->mod_mix >= 127u ? 1.0f :
-            (float)c->mod_mix * (1.0f / 127.0f);
-#endif
         c->mod_lfo_inc = br_fx_rate_phase(
             BR_FX_PREPARE_INVOKE(br_mod_rate_inc, br_fx_bound_ram(cfg->mod_rate, 127u)));
         c->mod_base_q8 = br_fx_rate_q8(br_mod_base(c->mod_engine) * 256u);
@@ -3402,11 +2998,7 @@ static BR_FX_PREPARE_CODE void br_fx_tail_early_end(uint32_t p)
     uint32_t i;
     if (++st->tail_check < BR_FX_TAIL_CHECK_BLOCKS) return;
     st->tail_check = 0u;
-#if BR_FX_DELAY_RATE2
     if (st->delay_ring || st->delay_output_xfade_left) return;
-#else
-    return;
-#endif
     if (cfg->mod_mix) {
         const uint32_t *line = (const uint32_t *)br_mod_line[p];
         if (st->mod_feedback_last) return;
@@ -3422,6 +3014,16 @@ static BR_FX_PREPARE_CODE void br_fx_tail_early_end(uint32_t p)
 static BR_FX_PREPARE_CODE void br_fx_prepare_block(uint32_t n)
 {
     uint32_t p, i, bpm = br_bpm;
+#if BR_CHORD_VOICE
+    for (p = 0u; p < BR_PARTS; ++p)
+        if (br_fx_delay_lent & (1u << p)) {
+            br_fx_track[p].delay_ring = 0u;
+            br_fx_track[p].delay_output_xfade_left = 0u;
+#if !BR_FX_GLOBAL_DELAY
+            br_fx_controls[p].delay_amount = 0u;
+#endif
+        }
+#endif
     if (BR_FX_TAIL_EARLY_END && n)
         for (p = 0u; p < BR_PARTS; ++p)
             if (br_fx_track[p].tail_samples) br_fx_tail_early_end(p);
@@ -3441,9 +3043,7 @@ static BR_FX_PREPARE_CODE void br_fx_prepare_block(uint32_t n)
         br_comp_source_part(br_comp_cached.source);
     br_fx_dry_center = 1u;
     ++br_fx_block_seq;
-#if BR_FX_GLOBAL_REVERB
     if (n) br_gr_plan();
-#endif
     /* Effective controls are fixed for this audio block. Tail state still
      * advances per sample, including the moment a disabled effect settles. */
     for (p = 0; p < BR_PARTS; ++p) {
@@ -3455,12 +3055,14 @@ static BR_FX_PREPARE_CODE void br_fx_prepare_block(uint32_t n)
             br_fx_pan_prev[p] || br_fx_track[p].drive_send)
             br_fx_dry_center = 0u;
     }
-#if BR_FX_GLOBAL_REVERB
     br_gr_wanted = br_gr_run;
     for (p = 0; p < BR_PARTS; ++p) if (br_fx_sound_at(p)->reverb) br_gr_wanted = 1u;
     if (br_gr_wanted) br_fx_dry_center = 0u;
-#endif
     if (n && !br_fx_comp_active) BR_FX_PREPARE_INVOKE(br_comp_reset_detector);
+#if BR_FX_GLOBAL_DELAY
+    if (br_gd_run) br_fx_dry_center = 0u;
+    for (p = 0; p < BR_PARTS; ++p) if (br_fx_sound_at(p)->delay) br_fx_dry_center = 0u;
+#endif
     if (br_fx_dry_center && !br_fx_comp_active) return;
 
     /* Clamp and derive hot-path values once here; each track job owns only
@@ -3469,30 +3071,37 @@ static BR_FX_PREPARE_CODE void br_fx_prepare_block(uint32_t n)
         const br_sound_t *s = br_fx_sound_at(p);
         const br_fx_config_t *cfg = br_fx_config_at(p);
         br_fx_controls_t *c = &br_fx_controls[p];
-#if BR_FX_STABLE_CONTROL_CACHE
-        uint32_t key[11] = {
+        uint32_t key[BR_FX_CONTROL_KEY_COUNT] = {
             s->delay, s->reverb, s->pan,
             cfg->delay_engine | ((uint32_t)br_part_pending[p].delay_tone << 8), cfg->delay_time | ((uint32_t)br_part_pending[p].delay_short << 8), cfg->delay_feedback,
             cfg->mod_engine | ((uint32_t)br_part_pending[p].mod_feedback << 8), cfg->mod_depth, cfg->mod_mix, cfg->mod_rate, bpm
+#if BR_FX_GLOBAL_DELAY
+            , br_part_pending[p].delay_width, br_part_pending[p].delay_wow_rate
+#endif
         };
         uint32_t key_index = 0u;
         if (br_fx_control_key_valid & (1u << p)) {
-            for (; key_index < 11u; ++key_index)
+            for (; key_index < BR_FX_CONTROL_KEY_COUNT; ++key_index)
                 if (key[key_index] != br_fx_control_key[p][key_index]) break;
-            if (key_index == 11u) continue;
+            if (key_index == BR_FX_CONTROL_KEY_COUNT) continue;
         }
-        for (key_index = 0u; key_index < 11u; ++key_index)
+        for (key_index = 0u; key_index < BR_FX_CONTROL_KEY_COUNT; ++key_index)
             br_fx_control_key[p][key_index] = key[key_index];
         br_fx_control_key_valid |= 1u << p;
-#endif
         BR_FX_PREPARE_INVOKE(br_fx_prepare_track_controls, p, s, cfg, c, bpm);
     }
-#if BR_FX_GLOBAL_REVERB
+#if BR_CHORD_VOICE && !BR_FX_GLOBAL_DELAY
+    for (p = 0u; p < BR_PARTS; ++p)
+        if (br_fx_delay_lent & (1u << p)) br_fx_controls[p].delay_amount = 0u;
+#endif
+#if BR_FX_GLOBAL_DELAY
+    br_gd_controls = br_fx_controls[0];
+    br_gd_controls.delay_amount = 127u;
+#endif
     if (br_gr_wanted) {
         if (br_gr_lfo_frames < FS / 20u) br_gr_lfo_frames += n;
         br_gr_prepare();
     }
-#endif
 }
 
 /* Call only after session/effective snapshots are rebuilt, under the app's
@@ -3501,10 +3110,8 @@ static BR_FX_PREPARE_CODE void br_fx_prepare_block(uint32_t n)
  * designed here (no DSP state advances), not in the first audio block. */
 BR_POLY_COLD BR_AUDIO_API void br_fx_warm_controls_quiescent(void)
 {
-#if BR_FX_STABLE_CONTROL_CACHE
     if (br_playing || !br_engine_quiet() || !br_fx_quiet()) return;
     br_fx_prepare_block(0u);
-#endif
 }
 
 /* Full-rate Q8 read-head offset. Adjacent table points interpolate over
@@ -3512,97 +3119,10 @@ BR_POLY_COLD BR_AUDIO_API void br_fx_warm_controls_quiescent(void)
  * the old ~1 kHz stepped sawtooth into the tape feedback loop. */
 static inline __attribute__((always_inline)) int32_t br_fx_tape_wow_q8(uint32_t phase)
 {
-#if BR_FX_TAPE_WOW_DELTA_LUT
-    uint32_t index = phase >> 28;
-    int32_t a = br_fx_tape_wow_delta[index];
-    int32_t b = br_fx_tape_wow_delta[(index + 1u) & 15u];
-    return a * 256 + (b - a) * (int32_t)((phase >> 20) & 255u);
-#else
     return br_fx_div_pow2(br_fx_tri(phase) *
         (int32_t)br_fx_rate_q8(7u * 256u), 15u);
-#endif
 }
 
-#if !BR_FX_DELAY_RATE2
-static BR_FX_RAM_AUDIO int32_t br_fx_delay(br_fx_track_t *st, uint32_t p, int32_t input,
-                           const br_fx_controls_t *c BR_FX_TAIL_EVENT_PARAM)
-{
-    uint32_t engine = c->delay_engine;
-    uint32_t amount = c->delay_amount;
-    uint32_t time = c->delay_time;
-    uint32_t feedback = c->delay_feedback;
-    uint32_t tap, read_pos;
-    int32_t echo, write, send;
-    if (!amount) send = 0;
-    else send = br_fx_div127(input * (int32_t)amount);
-    if (engine == BR_DELAY_TAPE) {
-        int32_t wow = br_fx_div_pow2(br_fx_tape_wow_q8(st->lfo_phase), 8u);
-        uint32_t wow_time = (uint32_t)((int32_t)time + wow);
-        if (wow_time < 1u) wow_time = 1u;
-        read_pos = (st->delay_pos - wow_time) & (BR_FX_DELAY_SAMPLES - 1u);
-        echo = br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]);
-        echo = br_fx_delay_softclip(echo);
-        st->delay_lp = br_fx_pole_bounded(st->delay_lp, echo, br_fx_tape_alpha_full());
-        echo = st->delay_lp;
-    } else if (engine == BR_DELAY_MULTITAP) {
-        int32_t sum = 0;
-#if BR_FX_MULTITAP_COMBINED_DIV
-        int32_t weighted_sum = 0;
-#endif
-        for (tap = 1u; tap <= 4u; ++tap) {
-            uint32_t d = c->delay_tap[tap - 1u];
-            read_pos = (st->delay_pos - d) & (BR_FX_DELAY_SAMPLES - 1u);
-#if BR_FX_MULTITAP_COMBINED_DIV
-            weighted_sum += (int32_t)br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]) * (int32_t)(5u - tap);
-#else
-            sum += br_fx_div10((int32_t)br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]) * (int32_t)(5u - tap));
-#endif
-        }
-#if BR_FX_MULTITAP_COMBINED_DIV
-        sum = br_fx_div10(weighted_sum);
-#endif
-        echo = sum;
-    } else {
-        read_pos = (st->delay_pos - time) & (BR_FX_DELAY_SAMPLES - 1u);
-        echo = br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]);
-        if (engine == BR_DELAY_GLITCH) {
-            uint32_t hold = c->glitch_hold;
-            if (st->glitch_count == 0u) {
-                int32_t step = (int32_t)c->glitch_step;
-                st->glitch_hold = br_fx_glitch_quantize(echo, (uint32_t)step);
-                st->glitch_count = hold;
-            }
-            echo = st->glitch_hold;
-            --st->glitch_count;
-        }
-    }
-    if (engine == BR_DELAY_TAPE) echo = br_fx_clip_ram(echo, -32767, 32767);
-    if (engine == BR_DELAY_GLITCH) feedback = (feedback * 3u) >> 2;
-    write = br_fx_delay_write_sat(send + br_fx_delay_feedback_q15(
-        br_fx_delay_loop_hp(&st->delay_hp, echo, c->delay_hp_alpha), feedback));
-    /* Drop quantization residue instead of letting feedback hold a DC tick forever. */
-    if (br_fx_abs(write) <= 2) write = 0;
-    BR_POLY_DELAY_LINE(p)[st->delay_pos] = br_fx_reverb_compress16_fast(write);
-    st->delay_pos = (st->delay_pos + 1u) & (BR_FX_DELAY_SAMPLES - 1u);
-    if (send > 2 || send < -2 ||
-        ((feedback || c->delay_tail_hold > BR_FX_TAIL_SAMPLES) &&
-         (echo > 2 || echo < -2))) {
-#if BR_FX_BLOCK_STAGE_ONLY_BUILD
-        /* Stage-only callers always provide an event slot; the staged emitter
-         * owns the tail counter update after the delay pass. */
-        *tail_event = 1;
-#elif BR_FX_BLOCK_STAGE_PIPELINE
-        if (tail_event) *tail_event = 1;
-        else if (st->tail_samples < c->delay_tail_hold)
-            st->tail_samples = c->delay_tail_hold;
-#else
-        if (st->tail_samples < c->delay_tail_hold)
-            st->tail_samples = c->delay_tail_hold;
-#endif
-    }
-    return input + echo;
-}
-#else
 /* Keep the live input and wet-return mix at full rate. Only the delay loop
  * consumes the anti-aliased send at half rate; the feedback coefficient is
  * unchanged because each loop round trip still spans the same time. */
@@ -3796,6 +3316,32 @@ static BR_FX_RAM_AUDIO uint32_t br_fx_delay_long_decimate(br_fx_track_t *st,
 }
 #endif
 
+#if BR_FX_GLOBAL_DELAY
+/* In the common range, the half-band expression cannot overflow int32:
+ * coefficient absolute sum 4096 + 2*(2498+616+166) = 10656;
+ * 10656*131071 + 4096 = 1,396,696,672 < INT32_MAX. Every
+ * left-to-right partial sum fits, including the rounding term. */
+static inline __attribute__((always_inline)) uint32_t br_gd_history_narrow(int32_t x)
+{
+    return (uint32_t)x + 131071u <= 262142u;
+}
+static inline __attribute__((always_inline)) uint32_t br_gd_input_narrow(int32_t x)
+{
+    return (uint32_t)x + 524284u <= 1048568u;
+}
+/* Rare extreme mixed-input path; no audible change from the wide baseline. */
+static BR_FX_PREPARE_CODE __attribute__((noinline)) int32_t
+br_gd_wide_send(const int32_t *h, uint32_t pos)
+{
+    int64_t wide = 4096LL * h[(pos - 5u) & 15u] +
+        (int64_t)BR_FX_DELAY_HB1 * ((int64_t)h[(pos - 4u) & 15u] + h[(pos - 6u) & 15u]) -
+        (int64_t)BR_FX_DELAY_HB3 * ((int64_t)h[(pos - 2u) & 15u] + h[(pos - 8u) & 15u]) +
+        (int64_t)BR_FX_DELAY_HB5 * ((int64_t)h[pos & 15u] + h[(pos - 10u) & 15u]);
+    wide = (wide + 4096) >> 13;
+    return wide > 65535 ? 65535 : wide < -65535 ? -65535 : (int32_t)wide;
+}
+#endif
+
 /* One storage-rate tick, out of line so the per-sample loop stays small:
  * the send half-band (bus/4 in, line units out) and the send level, further
  * halvings for long times, the engine's loop, and the wet half-band's two
@@ -3806,7 +3352,17 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) int32_t br_fx_delay_rate2_step(
 {
     const int32_t *history = st->delay_rate2_send_history;
     uint32_t pos = st->delay_rate2_history_pos, e;
+#if BR_FX_GLOBAL_DELAY
+    int32_t send;
+#if defined(BR_FX_GD_FORCE_WIDE_TEST) && BR_FX_GD_FORCE_WIDE_TEST
+    if (1) send = BR_FX_PREPARE_INVOKE(br_gd_wide_send, history, pos);
+#else
+    if (br_gd_wide_fir) send = BR_FX_PREPARE_INVOKE(br_gd_wide_send, history, pos);
+#endif
+    else send = br_fx_clip_ram((BR_FX_DELAY_HB(history, pos, 15u) + 4096) >> 13, -65535, 65535);
+#else
     int32_t send = br_fx_clip_ram((BR_FX_DELAY_HB(history, pos, 15u) + 4096) >> 13, -65535, 65535);
+#endif
     int32_t *echoes = st->delay_echo_history, centre, odd;
     send = (send * (int32_t)(c->delay_amount * 258u)) >> 15;     /* amount / 127, Q15 */
 #if BR_FX_DELAY_MAX_SHIFT
@@ -3987,23 +3543,11 @@ static BR_FX_RAM_AUDIO int32_t br_fx_delay(br_fx_track_t *st, uint32_t p, int32_
                                        &input, 1u, c, out);
     br_fx_delay_fade(st, &input, 1u, out);
     if (out[0][1]) {
-#if BR_FX_BLOCK_STAGE_ONLY_BUILD
         *tail_event = 1;
-#elif BR_FX_BLOCK_STAGE_PIPELINE
-        if (tail_event) *tail_event = 1;
-        else if (st->tail_samples < c->delay_tail_hold)
-            st->tail_samples = c->delay_tail_hold;
-#else
-        if (st->tail_samples < c->delay_tail_hold)
-            st->tail_samples = c->delay_tail_hold;
-#endif
     }
     return out[0][0];
 }
-#endif
 
-#if BR_FX_BLOCK_STAGE_PIPELINE
-#if BR_FX_BLOCK_STAGE_SPECIALIZE_MOD && BR_FX_MOD_RATE2
 /* Rate-2 block modulation keeps the original decimation/reconstruction phase,
  * FIR history, ring writes, and LFO advancement while hoisting the dispatch and
  * control loads out of the per-sample loop. Phaser remains on its native-rate
@@ -4090,9 +3634,7 @@ static BR_FX_RAM_AUDIO BR_FX_MOD_STAGE_NOINLINE_ATTR void br_fx_stage_mod_rate2_
     st->mod_rate2_input_history[2] = history2;
     st->mod_rate2_previous_output = previous_output;
 }
-#endif
 
-#if BR_FX_BLOCK_STAGE_SPECIALIZE_MOD
 static BR_FX_RAM_AUDIO BR_FX_MOD_STAGE_NOINLINE_ATTR void br_fx_stage_mod_block(br_fx_track_t *st, uint32_t p,
     uint32_t sample_base, uint32_t progress_core, const int32_t *input, uint32_t n,
     const br_fx_controls_t *c, int32_t *output)
@@ -4102,7 +3644,6 @@ static BR_FX_RAM_AUDIO BR_FX_MOD_STAGE_NOINLINE_ATTR void br_fx_stage_mod_block(
     uint32_t depth = c->mod_depth;
     uint32_t mix = c->mod_mix;
     uint32_t inc = c->mod_lfo_inc;
-#if BR_FX_STAGE_SKIP_IDLE && BR_FX_MOD_RATE2
     if (!mix) {
         /* MIX 0 is silent and the caller reads the input directly. The phaser keeps
          * only its LFO; the delay-line engines keep writing the anti-aliased line so
@@ -4135,13 +3676,10 @@ static BR_FX_RAM_AUDIO BR_FX_MOD_STAGE_NOINLINE_ATTR void br_fx_stage_mod_block(
         st->lfo_phase += inc * n;
         return;
     }
-#endif
-#if BR_FX_MOD_RATE2
     if (engine != BR_MOD_PHASER) {
         br_fx_stage_mod_rate2_block(st, p, sample_base, progress_core, input, n, c, output);
         return;
     }
-#endif
     if (engine == BR_MOD_PHASER) {
         for (i = 0u; i < n; ++i) {
             br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
@@ -4226,9 +3764,7 @@ static BR_FX_RAM_AUDIO BR_FX_MOD_STAGE_NOINLINE_ATTR void br_fx_stage_mod_block(
         }
     }
 }
-#endif
 
-#if BR_FX_BLOCK_STAGE_SPECIALIZE_DELAY
 
 static inline __attribute__((always_inline)) int32_t br_fx_stage_delay_finish(
     br_fx_track_t *st, uint32_t p, int32_t input, int32_t echo,
@@ -4256,7 +3792,6 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_stage_delay_block(
     uint32_t amount = c->delay_amount;
     uint32_t time = c->delay_time;
     uint32_t feedback = c->delay_feedback;
-#if BR_FX_STAGE_SKIP_IDLE && BR_FX_DELAY_RATE2
     if (!amount && !st->delay_ring && !st->delay_output_xfade_left) {
         /* Send 0 and a whole line of zero writes since the last nonzero one (or a
          * reset): the line holds only zeros, so the stage adds nothing. A tail
@@ -4275,8 +3810,6 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_stage_delay_block(
         (void)sample_base; (void)progress_core; (void)lfo_start; (void)lfo_inc;
         return;
     }
-#endif
-#if BR_FX_DELAY_RATE2
     /* Every engine runs the block kernel; a TIME or rate change at the block
      * start fades the wet output over its first 64 frames. */
     (void)engine; (void)time; (void)feedback;
@@ -4284,92 +3817,7 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_stage_delay_block(
     br_fx_stage_delay_rate2_tape_block(st, p, sample_base, progress_core, lfo_start,
         lfo_inc, lfo_final, input, n, c, stereo);
     if (st->delay_output_xfade_left) br_fx_delay_fade(st, input, n, stereo);
-#else
-    if (engine == BR_DELAY_TAPE) {
-        uint32_t phase = lfo_start;
-        for (i = 0u; i < n; ++i) {
-            uint32_t wow_time;
-            uint32_t read_pos;
-            int32_t echo, send;
-            phase += lfo_inc;
-            st->lfo_phase = phase;
-            br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
-                                 BR_FX_PROGRESS_DELAY);
-            send = amount ? br_fx_div127(input[i] * (int32_t)amount) : 0;
-            wow_time = (uint32_t)((int32_t)time + br_fx_div_pow2(br_fx_tape_wow_q8(phase), 8u));
-            if (wow_time < 1u) wow_time = 1u;
-            read_pos = (st->delay_pos - wow_time) & (BR_FX_DELAY_SAMPLES - 1u);
-            echo = br_fx_delay_softclip(br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]));
-            st->delay_lp = br_fx_pole_bounded(st->delay_lp, echo, br_fx_tape_alpha_full());
-            echo = st->delay_lp;
-            stereo[i][1] = 0;
-            stereo[i][0] = br_fx_stage_delay_finish(st, p, input[i], echo, send,
-                c, feedback, &stereo[i][1]);
-        }
-    } else if (engine == BR_DELAY_MULTITAP) {
-        for (i = 0u; i < n; ++i) {
-            uint32_t tap;
-            int32_t sum = 0, send;
-#if BR_FX_MULTITAP_COMBINED_DIV
-            int32_t weighted_sum = 0;
-#endif
-            br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
-                                 BR_FX_PROGRESS_DELAY);
-            send = amount ? br_fx_div127(input[i] * (int32_t)amount) : 0;
-            for (tap = 1u; tap <= 4u; ++tap) {
-                uint32_t read_pos = (st->delay_pos - c->delay_tap[tap - 1u]) &
-                    (BR_FX_DELAY_SAMPLES - 1u);
-#if BR_FX_MULTITAP_COMBINED_DIV
-                weighted_sum += (int32_t)br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]) * (int32_t)(5u - tap);
-#else
-                sum += br_fx_div10((int32_t)br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]) * (int32_t)(5u - tap));
-#endif
-            }
-#if BR_FX_MULTITAP_COMBINED_DIV
-            sum = br_fx_div10(weighted_sum);
-#endif
-            stereo[i][1] = 0;
-            stereo[i][0] = br_fx_stage_delay_finish(st, p, input[i], sum, send,
-                c, feedback, &stereo[i][1]);
-        }
-    } else if (engine == BR_DELAY_GLITCH) {
-        for (i = 0u; i < n; ++i) {
-            uint32_t read_pos;
-            int32_t echo, send;
-            br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
-                                 BR_FX_PROGRESS_DELAY);
-            send = amount ? br_fx_div127(input[i] * (int32_t)amount) : 0;
-            read_pos = (st->delay_pos - time) & (BR_FX_DELAY_SAMPLES - 1u);
-            echo = br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]);
-            if (st->glitch_count == 0u) {
-                int32_t step = (int32_t)c->glitch_step;
-                st->glitch_hold = br_fx_glitch_quantize(echo, (uint32_t)step);
-                st->glitch_count = c->glitch_hold;
-            }
-            echo = st->glitch_hold;
-            --st->glitch_count;
-            stereo[i][1] = 0;
-            stereo[i][0] = br_fx_stage_delay_finish(st, p, input[i], echo, send,
-                c, feedback * 3u >> 2, &stereo[i][1]);
-        }
-    } else {
-        for (i = 0u; i < n; ++i) {
-            uint32_t read_pos;
-            int32_t echo, send;
-            br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
-                                 BR_FX_PROGRESS_DELAY);
-            send = amount ? br_fx_div127(input[i] * (int32_t)amount) : 0;
-            read_pos = (st->delay_pos - time) & (BR_FX_DELAY_SAMPLES - 1u);
-            echo = br_fx_reverb_decompress16_fast(BR_POLY_DELAY_LINE(p)[read_pos]);
-            stereo[i][1] = 0;
-            stereo[i][0] = br_fx_stage_delay_finish(st, p, input[i], echo, send,
-                c, feedback, &stereo[i][1]);
-        }
-    }
-    st->lfo_phase = lfo_final;
-#endif
 }
-#endif
 
 /* StageEmit uses only constant /2 and /4 divisions. On the PI32 fast path,
  * arithmetic shifts avoid exact-C truncation-bias work; for negative
@@ -4377,11 +3825,7 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_stage_delay_block(
 static inline __attribute__((always_inline)) int32_t br_fx_stage_emit_div_pow2(
     int32_t value, uint32_t shift)
 {
-#if BR_FX_STAGE_EMIT_FAST_SHIFTS
     return value >> shift;
-#else
-    return br_fx_div_pow2(value, shift);
-#endif
 }
 
 static inline __attribute__((always_inline)) void br_fx_stage_emit_frame(
@@ -4401,15 +3845,11 @@ static inline __attribute__((always_inline)) void br_fx_stage_emit_frame(
     }
     if (delay_event && *tail_samples < c->delay_tail_hold)
         *tail_samples = c->delay_tail_hold;
-#if !BR_FX_STAGE_EMIT_CALLER_ZERO_REVERB
-    if (!s->reverb) rv_l = rv_r = 0;
-#endif
     if (*tail_samples) st->tail_storage = 1u;
     st->tail_samples = *tail_samples;
 
     br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
                          BR_FX_PROGRESS_WET_MIX);
-#if BR_FX_STAGE_EMIT_TAIL_BOUNDARY
     if (*tail_samples >= FS / 4u) {
         /* `br_fx_tail_gain` is exactly 127 on this domain. Test the state
          * boundary once instead of calculating gain and comparing it again. */
@@ -4421,27 +3861,6 @@ static inline __attribute__((always_inline)) void br_fx_stage_emit_frame(
         rv_r = br_fx_wet_gain(rv_r, wet_gain);
         delayed = mod_direct + br_fx_wet_gain(delayed - modded, wet_gain);
     }
-#else
-    wet_gain = br_fx_tail_gain(*tail_samples);
-#if BR_FX_STAGE_FULL_GAIN_UNITY
-    if (wet_gain == 127u) {
-        /* The exact Q15 unity endpoint is 32766/32768 (-0.0061%). Bypass
-         * four per-frame blend helpers during the long full-gain tail; the
-         * final fade and gain-zero path stay exact. */
-        mod_direct = modded;
-    } else {
-        mod_direct = input + br_fx_wet_gain(modded - input, wet_gain);
-        rv_l = br_fx_wet_gain(rv_l, wet_gain);
-        rv_r = br_fx_wet_gain(rv_r, wet_gain);
-        delayed = mod_direct + br_fx_wet_gain(delayed - modded, wet_gain);
-    }
-#else
-    mod_direct = input + br_fx_wet_gain(modded - input, wet_gain);
-    rv_l = br_fx_wet_gain(rv_l, wet_gain);
-    rv_r = br_fx_wet_gain(rv_r, wet_gain);
-    delayed = mod_direct + br_fx_wet_gain(delayed - modded, wet_gain);
-#endif
-#endif
     if (*tail_samples) --*tail_samples;
     st->tail_samples = *tail_samples;
     st->previous_delay_wet = s->delay;
@@ -4456,17 +3875,8 @@ static inline __attribute__((always_inline)) void br_fx_stage_emit_frame(
         track_right = centered + rv_r;
     }
     if (pan != 64u) {
-#if BR_FX_PAN_COEFF_CACHE
-#if BR_FX_STAGE_EMIT_PAN_DIRECT
         br_fx_pan_stereo_cached_noncenter(track_left, track_right, pan,
             c->pan_left_q15, c->pan_right_q15, &track_left, &track_right);
-#else
-        br_fx_pan_stereo_cached(track_left, track_right, pan,
-            c->pan_left_q15, c->pan_right_q15, &track_left, &track_right);
-#endif
-#else
-        br_fx_pan_stereo(track_left, track_right, pan, &track_left, &track_right);
-#endif
     }
     br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
                          BR_FX_PROGRESS_OUTPUT);
@@ -4474,10 +3884,6 @@ static inline __attribute__((always_inline)) void br_fx_stage_emit_frame(
     br_fx_track_stereo[p][sample_base + i][1] = track_right;
 }
 
-#if BR_FX_GLOBAL_REVERB
-#if !BR_FX_STAGE_EMIT_TAIL_BOUNDARY
-#error "the shared reverb send is written for the tail-boundary emit"
-#endif
 /* WIDTH: the side the delay stage returns above its tail-event bit. */
 static inline __attribute__((always_inline)) int32_t br_fx_delay_side_of(int32_t event)
 {
@@ -4494,8 +3900,7 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_stage_send_block(
 {
     uint32_t i, wet = c->reverb_wet;
     int32_t *send = &br_gr_send[br_gr_cur][p][sample_base];
-#if BR_FX_SEND_BLOCK_HOIST && BR_FX_STAGE_EMIT_TAIL_BOUNDARY && BR_FX_PAN_COEFF_CACHE && \
-    BR_FX_STAGE_EMIT_PAN_DIRECT && BR_FX_STAGE_EMIT_CALLER_ZERO_REVERB
+#if 1
     /* The emit step with the shared reverb: no per-track reverb return, so only the
      * mod/delay mix, the tail and PAN remain. Block constants are read once and the
      * track state is written once at the end; per frame the result is the same as
@@ -4695,8 +4100,36 @@ static BR_FX_PREPARE_CODE void br_gr_plan(void)
 {
     uint32_t p, prev = br_gr_cur, present = 0u;
     for (p = 0u; p < BR_PARTS; ++p) present |= br_gr_have[prev][p];
+#if BR_FX_GLOBAL_DELAY
+    /* The input half-band plus five cascaded decimators need at most
+     * 10 + 20 + 40 + 80 + 160 + 320 full-rate frames to flush. Allow 2048
+     * after the transport latency so a final-frame impulse can reach the
+     * delay line before the idle shortcut is considered. */
+    if (br_fx_delay_lent & 1u) {
+        /* Notes may borrow the global line under the normal delay-before-notes policy. */
+        br_gd_pending = 0u; br_gd_run = 0u;
+    } else {
+        if (br_gd_have[0] || br_gd_have[1]) br_gd_pending = BR_BLOCK + 2048u;
+        else br_gd_pending = br_gd_pending > br_gd_block_n ? br_gd_pending - br_gd_block_n : 0u;
+        br_gd_run = br_gd_state.delay_ring || br_gd_state.delay_output_xfade_left || br_gd_pending;
+        /* While any send is enabled, advance the entire shared kernel even
+         * across silence so decimation, tape and long-delay clocks do not
+         * depend on the boundaries of the first block containing audio. */
+        for (p = 0u; p < BR_PARTS; ++p)
+            if (br_fx_sound_at(p)->delay) br_gd_run = 1u;
+    }
+    br_gd_have[0] = br_gd_have[1] = 0u;
+    br_gd_block_cursor = br_gd_cursor;
+    br_gd_block_n = br_fx_job_n;
+    br_gd_cursor = (br_gd_cursor + br_gd_block_n) % (2u * BR_BLOCK);
+    for (p = 0u; p < br_gd_block_n; ++p) {
+        uint32_t at = (br_gd_block_cursor + p) % (2u * BR_BLOCK);
+        br_gd_send[0][at] = br_gd_send[1][at] = 0;
+    }
+#endif
     br_gr_cur = prev ^ 1u;
     for (p = 0u; p < BR_PARTS; ++p) br_gr_have[br_gr_cur][p] = 0u;
+
     br_gr_run = present || !br_gr_rv.idle;
 }
 
@@ -4840,6 +4273,7 @@ static inline __attribute__((always_inline)) void br_fx_drive_loop(uint32_t mode
         out[i] = y;
     }
 }
+/* Independent experiment: fuse the DC/tone and wet/energy passes. */
 /* The per-sample work, from RAM and call-free. Returns 0 (out and r untouched) for a silent block. */
 static BR_FX_RAM_AUDIO __attribute__((noinline)) uint32_t br_fx_drive_run(uint32_t mode,
     const int32_t *in, int32_t *out, uint32_t n, br_drive_run_t *r)
@@ -4920,6 +4354,14 @@ static BR_FX_PREPARE_CODE uint32_t br_fx_drive_block(uint32_t p, const int32_t *
     return 1u;
 }
 
+/* Optional fixed-row summation experiment. The original loop remains the default. */
+#ifndef BR_FX_GR_FIXED_ROWS
+#define BR_FX_GR_FIXED_ROWS 0
+#endif
+#if BR_FX_GR_FIXED_ROWS != 0 && BR_FX_GR_FIXED_ROWS != 1
+#error "BR_FX_GR_FIXED_ROWS must be 0 or 1"
+#endif
+
 /* The shared reverb's block, from flash: sum the sends the tracks left last block
  * into that block's first row (the send is in the domain the reverb is calibrated
  * for: a held note at SEND 127 returns about +6 dB over its dry track, whose level
@@ -4928,17 +4370,32 @@ static BR_FX_PREPARE_CODE uint32_t br_fx_drive_block(uint32_t p, const int32_t *
 static BR_FX_PREPARE_CODE __attribute__((noinline)) void br_gr_block(uint32_t n)
 {
     const int32_t *row[BR_PARTS];
-    uint32_t i, k, p, rows = 0u, prev = br_gr_cur ^ 1u;
+    uint32_t i, p, rows = 0u, prev = br_gr_cur ^ 1u;
+#if !BR_FX_GR_FIXED_ROWS
+    uint32_t k;
+#endif
     int32_t *in = br_gr_send[prev][BR_GR_IN_ROW];
     int32_t *wet_l = br_gr_send[prev][BR_GR_WET_L_ROW], *wet_r = br_gr_send[prev][BR_GR_WET_R_ROW];
     for (p = 0u; p < BR_PARTS; ++p)
         if (br_gr_have[prev][p]) row[rows++] = br_gr_send[prev][p];
     /* |send| <= 16,000,000 per track: the sum of four fits int32 (the reverb clips it). */
+#if BR_FX_GR_FIXED_ROWS
+    /* Keep ascending-row addition order and load every input of a frame before
+     * writing its output: in may alias row[0]. All sums fit int32 by contract. */
+    switch (rows) {
+    case 0u: for (i = 0u; i < n; ++i) in[i] = 0; break;
+    case 1u: for (i = 0u; i < n; ++i) in[i] = row[0][i]; break;
+    case 2u: for (i = 0u; i < n; ++i) in[i] = row[0][i] + row[1][i]; break;
+    case 3u: for (i = 0u; i < n; ++i) in[i] = (row[0][i] + row[1][i]) + row[2][i]; break;
+    case 4u: for (i = 0u; i < n; ++i) in[i] = ((row[0][i] + row[1][i]) + row[2][i]) + row[3][i]; break;
+    }
+#else
     for (i = 0u; i < n; ++i) {
         int32_t sum = 0;
         for (k = 0u; k < rows; ++k) sum += row[k][i];
         in[i] = sum;
     }
+#endif
     rv2_process(&br_gr_rv, in, wet_l, wet_r, n & ~1u);   /* the reverb runs frame pairs */
     if (n & 1u) wet_l[n - 1u] = wet_r[n - 1u] = 0;      /* (never at the 256-frame block) */
     if (br_gr_duck && n) {                              /* TYPE change: linear fade, |wet| <= 65,535 */
@@ -4993,19 +4450,84 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_gr_job(uint32_t n)
 #endif
 }
 
+#if BR_FX_GLOBAL_DELAY
+/* Consume the fixed-latency post-mod sends exactly once. The combined path
+ * reuses reverb scratch and merges returns; the separate path stores L/R in
+ * consumed send slots so reverb and delay can run independently. */
+static BR_FX_PREPARE_CODE __attribute__((noinline)) void br_gd_job(uint32_t n)
+{
+#if defined(FM1_DEVICE)
+    uint32_t start = fm1_ticks();
+#endif
+    uint32_t i;
+    uint32_t progress_core = fm1_fault_diag_read_cpu_id();
+    uint32_t prev = br_gr_cur ^ 1u;
+    int32_t *in = br_gr_send[prev][BR_GR_IN_ROW];
+    int32_t *return_l = br_gr_send[prev][BR_GR_WET_L_ROW];
+    int32_t *return_r = br_gr_send[prev][BR_GR_WET_R_ROW];
+    int32_t (*wet)[2] = (int32_t (*)[2])br_gr_send[prev][3];
+    uint32_t base;
+    if (!br_gd_run || !n || br_gd_out_seq == br_fx_block_seq) return;
+    /* Classify the entire input and existing history before any kernel step:
+     * all newly stored samples are input>>2, so this decision holds for the
+     * complete job, including transitions back from an earlier wide block.
+     * In the combined path the reverb job has consumed its scratch rows; in
+     * the separate path neither job touches the other's input/output buffers. */
+    br_gd_wide_fir = 0u;
+    for (i = 0u; i < 16u; ++i)
+        if (!br_gd_history_narrow(br_gd_state.delay_rate2_send_history[i])) br_gd_wide_fir = 1u;
+    for (i = 0u; i < n; ++i) {
+        uint32_t at = (br_gd_block_cursor + BR_BLOCK + i) % (2u * BR_BLOCK);
+        int32_t sample = br_gd_send[0][at] + br_gd_send[1][at];
+        in[i] = sample;
+        if (!br_gd_input_narrow(sample)) br_gd_wide_fir = 1u;
+    }
+    if (br_gr_out_seq != br_fx_block_seq)
+        for (i = 0u; i < n; ++i) return_l[i] = return_r[i] = 0;
+    for (base = 0u; base < n; base += BR_BLOCK / 2u) {
+        uint32_t count = n - base < BR_BLOCK / 2u ? n - base : BR_BLOCK / 2u;
+        /* XIP driver to RAM sample kernel: force absolute indirection. */
+        BR_FX_PREPARE_INVOKE(br_fx_stage_delay_block, &br_gd_state, BR_PARTS, base, progress_core,
+                             br_gd_state.lfo_phase, 0u, br_gd_state.lfo_phase,
+                             in + base, count, &br_gd_controls, wet);
+        for (i = 0u; i < count; ++i) {
+            int32_t echo = wet[i][0] - in[base + i];
+            int32_t side = br_gd_controls.delay_width_q15 ? (wet[i][1] >> 1) : 0;
+            /* The same signed division by four as br_fx_div_pow2, inlined
+             * here so flash never makes a relative call to the RAM helper. */
+            int32_t left = echo + side, right = echo - side;
+            return_l[base + i] += (left + (left < 0 ? 3 : 0)) >> 2;
+            return_r[base + i] += (right + (right < 0 ? 3 : 0)) >> 2;
+        }
+    }
+    br_gd_out_seq = br_fx_block_seq;
+#if defined(FM1_DEVICE)
+    br_gd_cost_ticks = fm1_ticks() - start;
+#endif
+}
+#endif
+
 /* Add the reverb return to the finished mix for frames [base, end): only when this
  * block's reverb job wrote it (the rows hold sends otherwise). */
 static BR_FX_RAM_AUDIO void br_gr_add_range(int32_t *out, uint32_t base, uint32_t end)
 {
     uint32_t i, prev = br_gr_cur ^ 1u;
     const int32_t *wet_l = br_gr_send[prev][BR_GR_WET_L_ROW], *wet_r = br_gr_send[prev][BR_GR_WET_R_ROW];
+#if   BR_FX_GLOBAL_DELAY
+    if ((br_gr_run && br_gr_out_seq == br_fx_block_seq) ||
+        (br_gd_run && br_gd_out_seq == br_fx_block_seq))
+        for (i = base; i < end; ++i) {
+            out[2u * i] += wet_l[i];
+            out[2u * i + 1u] += wet_r[i];
+        }
+#else
     if (!br_gr_run || br_gr_out_seq != br_fx_block_seq) return;
     for (i = base; i < end; ++i) {
-        out[2u * i] += wet_l[i];
-        out[2u * i + 1u] += wet_r[i];
+        out[2u * i] += wet_l[i]; out[2u * i + 1u] += wet_r[i];
     }
+#endif
+
 }
-#endif /* BR_FX_GLOBAL_REVERB */
 
 #if BR_MASTER_SPLIT_CORES && BR_FILTER_LADDER
 /* ---- Master low-pass split across the cores -------------------------------------------------------------------
@@ -5059,7 +4581,14 @@ static uint32_t br_master_split_scan(int32_t *out, uint32_t base, uint32_t end)
     int32_t *frame = &out[2u * base];
     for (i = 0u; i < end - base; ++i) {
         int32_t a = frame[2u * i], b = frame[2u * i + 1u], peak;
+#if   BR_FX_GLOBAL_DELAY
+        if (gr || (br_gd_run && br_gd_out_seq == br_fx_block_seq)) {
+            a += wet_l[base + i]; b += wet_r[base + i];
+        }
+        frame[2u * i] = a;
+#else
         if (gr) { a += wet_l[base + i]; frame[2u * i] = a; b += wet_r[base + i]; }
+#endif
         fit |= (uint32_t)a + 524288u;
         peak = a < 0 ? -a : a;
         if ((b < 0 ? -b : b) > peak) peak = b < 0 ? -b : b;
@@ -5089,7 +4618,12 @@ static void br_master_split_channel1(int32_t *out, uint32_t base, uint32_t end, 
     int32_t *frame = &out[2u * base + 1u];
     for (i = 0u; i < end - base; ++i) {
         int32_t b = frame[2u * i];
+#if   BR_FX_GLOBAL_DELAY
+        if (gr || (br_gd_run && br_gd_out_seq == br_fx_block_seq)) b += wet_r[base + i];
+        frame[2u * i] = b;
+#else
         if (gr) { b += wet_r[base + i]; frame[2u * i] = b; }
+#endif
         fit |= (uint32_t)b + 524288u;
     }
     br_master_ladder_channel(&out[2u * base], end - base, 1u, fit < 1048576u && BR_FX_MASTER_LADDER_HEADROOM_SHIFT >= 1,
@@ -5220,7 +4754,6 @@ static __attribute__((noinline)) void br_master_split_cpu0(int32_t *out, uint32_
 #endif /* BR_MASTER_SPLIT_CORES && BR_FILTER_LADDER */
 
 
-#if BR_FX_STAGED_COMPACT_CALL_ABI
 /* Zero the rows of the silent-skipped tracks in [first, last) for this block (see BR_IDLE_SKIP_SILENT_ROWS). */
 static BR_FX_PREPARE_CODE __attribute__((noinline)) void br_fx_materialize_silent_rows(
     uint32_t first, uint32_t last, uint32_t n)
@@ -5236,33 +4769,19 @@ static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged_block(
     uint32_t p, const int32_t *input_bus, uint32_t n, uint32_t sample_base,
     uint32_t pan, uint32_t progress_core
     )
-#else
-static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged_block(
-    uint32_t p, const int32_t *input_bus, uint32_t n, uint32_t sample_base,
-    uint32_t pan, uint32_t progress_core, br_fx_track_t *st,
-    const br_sound_t *s, const br_fx_config_t *cfg,
-    const br_fx_controls_t *c
-    )
-#endif
 {
-#if BR_FX_STAGED_COMPACT_CALL_ABI
     /* p was range-checked by br_fx_process_track_job_impl before staging. The
      * active block controls/sound/config are immutable for this worker job. */
     br_fx_track_t *st = &br_fx_track[p];
     const br_sound_t *s = br_fx_sound_at(p);
     const br_fx_config_t *cfg = br_fx_config_at(p);
     const br_fx_controls_t *c = &br_fx_controls[p];
-#endif
     uint32_t i;
     uint32_t tail_samples;
     uint32_t lfo_start, lfo_final, lfo_phase;
     int32_t *mod = br_fx_stage_mod[p];
     int32_t (*stereo)[2] = &br_fx_track_stereo[p][sample_base];
-#if BR_FX_STAGE_SKIP_IDLE && BR_FX_BLOCK_STAGE_SPECIALIZE_MOD && BR_FX_MOD_RATE2
     const int32_t *mod_out = c->mod_mix ? mod : input_bus;   /* MIX 0 leaves the input unchanged */
-#else
-    const int32_t *mod_out = mod;
-#endif
     (void)i;
     (void)lfo_phase;
 
@@ -5272,44 +4791,29 @@ static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged_block(
 
     /* Keep each recursive effect's sample order while grouping work by stage.
      * The delay and reverb feedback loops still see their own previous writes. */
-#if BR_FX_BLOCK_STAGE_SPECIALIZE_MOD
     br_fx_stage_mod_block(st, p, sample_base, progress_core, input_bus, n, c, mod);
-#else
-    for (i = 0u; i < n; ++i) {
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
-                             BR_FX_PROGRESS_BUS_READ);
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
-                             BR_FX_PROGRESS_MOD);
-        mod[i] = br_fx_mod(st, p, input_bus[i], c);
-    }
-#endif
     lfo_final = st->lfo_phase;
     BR_IDLE_LAP(BR_TS_ACC_MOD + p, trace_lap);
 
-#if BR_FX_BLOCK_STAGE_SPECIALIZE_DELAY
+#if BR_FX_GLOBAL_DELAY
+    /* Send each post-mod track once; its dry track never runs a delay. */
+    uint32_t send_active = c->delay_amount && !(br_fx_delay_lent & 1u);
+    if (send_active) br_gd_have[progress_core] = 1u;
+    for (i = 0u; i < n; ++i) {
+        int32_t x = mod_out[i];
+        if (send_active)
+            br_gd_send[progress_core][(br_gd_block_cursor + sample_base + i) % (2u * BR_BLOCK)] +=
+                br_fx_div127(br_fx_clip_ram(x, -16000000, 16000000) * (int32_t)c->delay_amount);
+        stereo[i][0] = x; stereo[i][1] = 0;
+    }
+#else
     br_fx_stage_delay_block(st, p, sample_base, progress_core, lfo_start, c->mod_lfo_inc,
                             lfo_final, mod_out, n, c, stereo);
-#else
-    lfo_phase = lfo_start;
-    for (i = 0u; i < n; ++i) {
-        int32_t tail_event = 0;
-        int32_t delayed;
-        lfo_phase += c->mod_lfo_inc;
-        st->lfo_phase = lfo_phase;
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample_base + i,
-                             BR_FX_PROGRESS_DELAY);
-        delayed = br_fx_delay(st, p, mod[i], c BR_FX_TAIL_EVENT_ARG(&tail_event));
-        stereo[i][0] = delayed;
-        stereo[i][1] = tail_event;
-    }
-    st->lfo_phase = lfo_final;
 #endif
 
     BR_IDLE_LAP(BR_TS_ACC_DELAY + p, trace_lap);
-#if BR_FX_GLOBAL_REVERB
     br_fx_stage_send_block(st, p, sample_base, progress_core, pan, lfo_final,
         input_bus, mod_out, n, s, cfg, c, &tail_samples, stereo);
-#endif
     BR_IDLE_LAP(BR_TS_ACC_SEND + p, trace_lap);
     st->lfo_phase = lfo_final;
     return 1;
@@ -5320,18 +4824,16 @@ static inline __attribute__((always_inline)) void br_fx_stage_clear_memories(
     uint32_t clear_reverb, uint32_t clear_mod)
 {
     if (clear_all) clear_delay = clear_reverb = clear_mod = 1u;
-    if (clear_delay) {
+#if BR_FX_GLOBAL_DELAY
+    clear_delay = 0u; /* track transitions must not clear the shared ring */
+#endif
+    if (clear_delay && !(br_fx_delay_lent & (1u << p))) {
         br_fx_clear32((br_fx_clear_word_t *)BR_POLY_DELAY_LINE(p),
                       sizeof br_delay_line[p] / 4u);
-#if BR_FX_DELAY_RATE2
         BR_FX_PREPARE_INVOKE(br_fx_delay_storage_reset, st, st->delay_storage_shift);
         st->delay_output_last = 0;
         st->delay_output_xfade_left = 0u;
         st->glitch_half_error = 0u;
-#else
-        st->delay_lp = 0;
-        st->delay_hp = 0;
-#endif
     }
     (void)clear_reverb;   /* the shared reverb has no per-track memory */
     if (clear_mod) {
@@ -5340,12 +4842,10 @@ static inline __attribute__((always_inline)) void br_fx_stage_clear_memories(
         st->mod_feedback_last = 0;
         br_fx_clear32((br_fx_clear_word_t *)st->phase_state,
                       sizeof st->phase_state / sizeof(uint32_t));
-#if BR_FX_MOD_RATE2
         br_fx_clear32((br_fx_clear_word_t *)st->mod_rate2_input_history,
                       sizeof st->mod_rate2_input_history / sizeof(uint32_t));
         st->mod_rate2_previous_output = 0;
         st->mod_rate2_phase = 2u;
-#endif
     }
     if (clear_all) st->tail_storage = 0u;
 }
@@ -5362,12 +4862,8 @@ static inline __attribute__((always_inline)) void br_fx_stage_dry_sample(
                          BR_FX_PROGRESS_BUS_READ);
     if (pan == 64u) left = right = direct;
     else {
-#if BR_FX_PAN_COEFF_CACHE
         br_fx_pan_stereo_cached(direct, direct, pan, left_q15, right_q15,
                                 &left, &right);
-#else
-        br_fx_pan_stereo(direct, direct, pan, &left, &right);
-#endif
     }
     br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, sample,
                          BR_FX_PROGRESS_OUTPUT);
@@ -5375,28 +4871,17 @@ static inline __attribute__((always_inline)) void br_fx_stage_dry_sample(
     br_fx_track_stereo[p][sample][1] = right;
 }
 
-#if BR_FX_STAGED_COMPACT_CALL_ABI
 static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged(
     uint32_t p, const int32_t *input_bus, uint32_t n, uint32_t enabled,
     uint32_t pan, uint32_t progress_core
     )
-#else
-static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged(
-    uint32_t p, const int32_t *input_bus, uint32_t n, uint32_t enabled,
-    uint32_t pan, uint32_t progress_core, br_fx_track_t *st,
-    const br_sound_t *s, const br_fx_config_t *cfg,
-    const br_fx_controls_t *c
-    )
-#endif
 {
-#if BR_FX_STAGED_COMPACT_CALL_ABI
     /* These are the same per-part objects used by the caller; the block
      * snapshot is stable until all worker jobs join. */
     br_fx_track_t *st = &br_fx_track[p];
     const br_sound_t *s = br_fx_sound_at(p);
     const br_fx_config_t *cfg = br_fx_config_at(p);
     const br_fx_controls_t *c = &br_fx_controls[p];
-#endif
     uint32_t i;
     uint32_t transition_reverb, transition_mod;
     uint32_t active_wet, restart_possible = 0u;
@@ -5418,7 +4903,6 @@ static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged(
         }
     }
 
-#if BR_FX_SKIP_SILENT_TRACK
     /* A silent block after the tail has run out produces no output worth
      * computing: emit silence and leave the storage for the existing
      * clear-on-next-input path. Effect transitions still take the full path. */
@@ -5429,32 +4913,22 @@ static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged(
                 for (i = 0u; i < n; ++i)
                     br_fx_track_stereo[p][i][0] = br_fx_track_stereo[p][i][1] = 0;
             br_fx_track_silent_seq[p] = br_fx_block_seq;
-#if BR_FX_GLOBAL_REVERB
             br_gr_have[br_gr_cur][p] = 0u;     /* silence: nothing for the reverb to hear */
-#endif
+
             return 1;
         }
     }
-#endif
     /* A disabled track whose tail outlasts this block cannot reach the bypass
      * point inside it, so it is staged as one block like an enabled one. */
     if ((enabled || st->tail_samples >= n) && !transition_reverb && !transition_mod &&
         !restart_possible) {
-#if BR_FX_STAGED_COMPACT_CALL_ABI
         return br_fx_process_track_job_staged_block(p, input_bus, n, 0u, pan,
                                                      progress_core
                                                      );
-#else
-        return br_fx_process_track_job_staged_block(p, input_bus, n, 0u, pan,
-            progress_core, st, s, cfg, c
-            );
-#endif
     }
 
-#if BR_FX_GLOBAL_REVERB
     if (c->reverb_wet)
         br_fx_clear32((br_fx_clear_word_t *)br_gr_send[br_gr_cur][p], n);
-#endif
     /* Edge blocks are deliberately processed one frame at a time. That keeps
      * the old bypass point, falling-edge clears, and tail-expiry re-excitation
      * boundary exact while the common active path remains block-staged. This
@@ -5465,11 +4939,7 @@ static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged(
         uint32_t clear_tail, clear_reverb, clear_mod;
         if (!enabled && !st->tail_samples) {
             br_fx_stage_dry_sample(p, i, progress_core, pan,
-#if BR_FX_PAN_COEFF_CACHE
                 c->pan_left_q15, c->pan_right_q15,
-#else
-                0u, 0u,
-#endif
                 input);
             continue;
         }
@@ -5482,19 +4952,12 @@ static BR_FX_RAM_AUDIO int br_fx_process_track_job_staged(
             if (!enabled && (clear_reverb || clear_mod))
                 st->tail_samples = 0u;
         }
-#if BR_FX_STAGED_COMPACT_CALL_ABI
         (void)br_fx_process_track_job_staged_block(p, input_bus + i, 1u, i,
             pan, progress_core
             );
-#else
-        (void)br_fx_process_track_job_staged_block(p, input_bus + i, 1u, i,
-            pan, progress_core, st, s, cfg, c
-            );
-#endif
     }
     return 1;
 }
-#endif
 
 #if defined(FM1_DEVICE) || defined(BR_PACED_CLEAR_HOST_TEST)
 /* A deliberately conservative 50 us inter-chunk gap, measured by the
@@ -5522,9 +4985,7 @@ static void br_paced_clear_buffer(void *ptr, uint32_t size)
 BR_AUDIO_API __attribute__((minsize, noinline)) void br_fx_init(void)
 {
     uint32_t p;
-#if BR_FX_STABLE_CONTROL_CACHE
     br_fx_control_key_valid = 0u;
-#endif
 #if defined(BR_DIAGNOSTIC_TEST) && defined(BR_SPLIT_AUDIO)
     extern uint32_t br_fx_init_test_calls;
     ++br_fx_init_test_calls;
@@ -5547,7 +5008,6 @@ BR_AUDIO_API __attribute__((minsize, noinline)) void br_fx_init(void)
     else
 #endif
         memset(br_fx_track, 0, sizeof br_fx_track);
-#if BR_FX_GLOBAL_REVERB
     memset(&br_gf, 0, sizeof br_gf);
     rv2_init(&br_gr_rv, br_gr_pool16, br_gr_pool32);   /* clears its pools; idle */
     br_gr_rv.sync_pre = br_gr_sync_pre;
@@ -5555,6 +5015,16 @@ BR_AUDIO_API __attribute__((minsize, noinline)) void br_fx_init(void)
     br_gr_sync_key = 0xffffffffu;
     memset(br_gr_send, 0, sizeof br_gr_send);
     memset(br_gr_have, 0, sizeof br_gr_have);
+#if BR_FX_GLOBAL_DELAY
+    memset(&br_gd_state, 0, sizeof br_gd_state);
+    memset(br_gd_send, 0, sizeof br_gd_send);
+    br_gd_have[0] = br_gd_have[1] = 0u;
+    br_gd_run = br_gd_cost_ticks = 0u;
+    br_gd_cursor = br_gd_block_cursor = br_gd_block_n = br_gd_pending = 0u;
+    br_gd_fusion_committed = 0u;
+    br_gd_out_seq = br_fx_block_seq - 1u;
+    br_gd_separate_seq = 0xffffffffu;
+#endif
     br_gr_key_valid = br_gr_wanted = br_gr_run = br_gr_cur = br_gr_duck = br_gr_lfo_frames = 0u;
     br_gr_out_seq = br_fx_block_seq - 1u;
 #if !defined(FM1_DEVELOPMENT_DIAGNOSTICS) || FM1_DEVELOPMENT_DIAGNOSTICS
@@ -5563,12 +5033,9 @@ BR_AUDIO_API __attribute__((minsize, noinline)) void br_fx_init(void)
 #if !BR_FX_DEV_RAM_STATS
     br_gr_cost_ticks = 0u;
 #endif
-#endif
     br_fx_fusion_pending = 0u;
     for (p = 0; p < BR_PARTS; ++p) br_fx_fusion_done[p] = 0u;
-#if BR_FX_MOD_RATE2
     for (p = 0u; p < BR_PARTS; ++p) br_fx_track[p].mod_rate2_phase = 2u;
-#endif
     br_fx_job_bus = 0;
     br_fx_job_n = 0u;
 #if !BR_AUDIO_FUSION_ONLY_BUILD
@@ -5594,16 +5061,13 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_process_track_job_im
     const br_fx_config_t *cfg;
     const br_fx_controls_t *c;
     progress_core = fm1_fault_diag_read_cpu_id();
-#if BR_FX_BLOCK_STAGE_ONLY_BUILD
     (void)i;
-#endif
 #if defined(FM1_DEVICE)
     uint32_t job_start = fm1_ticks();
 #endif
     if (p >= BR_PARTS || progress_core > 1u) return;
-#if BR_FX_GLOBAL_REVERB
     br_gr_have[br_gr_cur][p] = br_fx_controls[p].reverb_wet != 0u;   /* silent tracks clear it */
-#endif
+
     uint32_t trace_lap = BR_IDLE_NOW();
     if ((br_fx_sound_at(p)->drive || br_fx_track[p].drive_send) &&   /* DRIVE first; at send 0 one more block fades it */
         BR_FX_PREPARE_INVOKE(br_fx_drive_block, p, input_bus, br_fx_drive_buf[p], n))
@@ -5619,7 +5083,6 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_process_track_job_im
     const uint32_t pan_to = ((uint32_t)c->pan_left_q15 << 16 | c->pan_right_q15) ^ 0x80008000u;
     const uint32_t pan_from = br_fx_pan_prev[p];
     const uint32_t pan = pan_from != pan_to ? 64u : br_fx_job_pan[p];
-#if BR_FX_MOD_RATE2
     if (st->previous_mod_engine != c->mod_engine) {
         st->mod_feedback_last = 0;
         st->mod_rate2_phase = 2u;
@@ -5629,216 +5092,10 @@ static BR_FX_RAM_AUDIO __attribute__((noinline)) void br_fx_process_track_job_im
         st->mod_rate2_input_history[2] = 0;
         st->previous_mod_engine = c->mod_engine;
     }
-#endif
-#if BR_FX_BLOCK_STAGE_PIPELINE
-#if BR_FX_BLOCK_STAGE_ONLY_BUILD
-#if BR_FX_STAGED_COMPACT_CALL_ABI
     (void)br_fx_process_track_job_staged(p, input_bus, n, enabled, pan,
                                          progress_core
                                          );
-#else
-    (void)br_fx_process_track_job_staged(p, input_bus, n, enabled, pan,
-                                         progress_core, st, s, cfg, c
-                                         );
-#endif
     goto track_job_complete;
-#else
-#if BR_FX_STAGED_COMPACT_CALL_ABI
-    if (br_fx_process_track_job_staged(p, input_bus, n, enabled, pan,
-                                       progress_core
-                                       ))
-#else
-    if (br_fx_process_track_job_staged(p, input_bus, n, enabled, pan,
-                                       progress_core, st, s, cfg, c
-                                       ))
-#endif
-        goto track_job_complete;
-#endif
-#endif
-#if !BR_FX_BLOCK_STAGE_ONLY_BUILD
-    for (i = 0; i < n; ++i) {
-        int32_t modded, mod_direct, delayed, rv_l, rv_r;
-        int32_t track_left, track_right;
-        uint32_t wet_gain;
-        int32_t input;
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, i, BR_FX_PROGRESS_BUS_READ);
-        input = input_bus[i];
-        if (!enabled && !st->tail_samples) {
-            int32_t direct = br_fx_div_pow2(input, 2u);
-            if (pan == 64u) track_left = track_right = direct;
-            else {
-#if BR_FX_PAN_COEFF_CACHE
-                br_fx_pan_stereo_cached(direct, direct, pan, c->pan_left_q15,
-                                        c->pan_right_q15, &track_left, &track_right);
-#else
-                br_fx_pan_stereo(direct, direct, pan, &track_left, &track_right);
-#endif
-            }
-            br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, i, BR_FX_PROGRESS_OUTPUT);
-            br_fx_track_stereo[p][i][0] = track_left;
-            br_fx_track_stereo[p][i][1] = track_right;
-            continue;
-        }
-        if (!st->tail_samples && st->tail_storage && input &&
-            (s->delay || s->reverb || cfg->mod_mix)) {
-            br_fx_clear32((br_fx_clear_word_t *)BR_POLY_DELAY_LINE(p), sizeof br_delay_line[p] / 4u);
-            br_fx_clear32((br_fx_clear_word_t *)br_room_line[p], sizeof br_room_line[p] / 4u);
-            br_fx_clear32((br_fx_clear_word_t *)br_mod_line[p], sizeof br_mod_line[p] / 4u);
-            br_fx_reverb_output_ap_reset(p, st);
-            br_fx_clear32((br_fx_clear_word_t *)st->room_lp, sizeof st->room_lp / 4u);
-            st->mod_feedback_last = 0;
-            br_fx_clear32((br_fx_clear_word_t *)st->phase_state, sizeof st->phase_state / 4u);
-#if BR_FX_MOD_RATE2
-            br_fx_clear32((br_fx_clear_word_t *)st->mod_rate2_input_history,
-                sizeof st->mod_rate2_input_history / sizeof(uint32_t));
-            st->mod_rate2_previous_output = 0;
-            st->mod_rate2_phase = 2u;
-#endif
-#if BR_FX_DELAY_RATE2
-            BR_FX_PREPARE_INVOKE(br_fx_delay_storage_reset, st, st->delay_storage_shift);
-            st->delay_output_last = 0;
-            st->delay_output_xfade_left = 0u;
-            st->glitch_half_error = 0u;
-#else
-            st->delay_lp = 0;
-            st->delay_hp = 0;
-#endif
-            st->tail_storage = 0;
-        }
-        /* DELAY MIX reaching 0 keeps the line: its tail decays through the unity return. */
-        if (st->previous_reverb_wet && !s->reverb) {
-            br_fx_clear32((br_fx_clear_word_t *)br_room_line[p], sizeof br_room_line[p] / 4u);
-            br_fx_clear32((br_fx_clear_word_t *)st->room_lp, sizeof st->room_lp / 4u);
-            br_fx_reverb_output_ap_reset(p, st);
-#if BR_FX_HAS_REVERB_RATE
-            st->reverb_rate2_phase = 0u;
-            st->reverb_rate2_ramp = 0u;
-            st->reverb_rate2_previous_l = 0;
-            st->reverb_rate2_previous_r = 0;
-            st->reverb_rate2_input_hist[0] = 0;
-            st->reverb_rate2_input_hist[1] = 0;
-            st->reverb_rate2_input_hist[2] = 0;
-            st->reverb_rate2_input_hist[3] = 0;
-            st->reverb_rate2_input_hist[4] = 0;
-            st->reverb_rate2_input_hist[5] = 0;
-#if BR_FX_HAS_REVERB_RATE4
-            st->reverb_rate4_phase = 0u;
-            st->reverb_rate4_from_l = 0;
-            st->reverb_rate4_from_r = 0;
-            st->reverb_rate4_input_hist[0] = 0;
-            st->reverb_rate4_input_hist[1] = 0;
-            st->reverb_rate4_input_hist[2] = 0;
-            st->reverb_rate4_input_hist[3] = 0;
-            st->reverb_rate4_input_hist[4] = 0;
-            st->reverb_rate4_input_hist[5] = 0;
-#if BR_FX_HALL_FIR_MIRROR_HISTORY
-            st->reverb_hall_q4_full_history_pos = 0u;
-            st->reverb_hall_q4_half_history_pos = 0u;
-            st->reverb_hall_q4_history_valid = 0u;
-#endif
-#endif
-#endif
-            if (!enabled) st->tail_samples = 0;
-        }
-        if (st->previous_mod_mix && !cfg->mod_mix) {
-            br_fx_clear32((br_fx_clear_word_t *)br_mod_line[p], sizeof br_mod_line[p] / 4u);
-            st->mod_feedback_last = 0;
-            br_fx_clear32((br_fx_clear_word_t *)st->phase_state, sizeof st->phase_state / 4u);
-#if BR_FX_MOD_RATE2
-            br_fx_clear32((br_fx_clear_word_t *)st->mod_rate2_input_history,
-                sizeof st->mod_rate2_input_history / sizeof(uint32_t));
-            st->mod_rate2_previous_output = 0;
-            st->mod_rate2_phase = 2u;
-#endif
-            if (!enabled) st->tail_samples = 0;
-        }
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, i, BR_FX_PROGRESS_MOD);
-        modded = br_fx_mod(st, p, input, c);
-        if (cfg->mod_mix && (input > 2 || input < -2)) {
-            uint32_t short_tail = FS / 2u;
-            if (st->tail_samples < short_tail) st->tail_samples = short_tail;
-        }
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, i, BR_FX_PROGRESS_DELAY);
-        delayed = br_fx_delay(st, p, modded, c BR_FX_TAIL_EVENT_ARG(0));
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, i, BR_FX_PROGRESS_REVERB);
-#if BR_FX_HAS_REVERB_RATE4
-        if (c->reverb_rate4) {
-            br_fx_reverb_rate4(st, p, delayed, c, &rv_l, &rv_r
-                               BR_FX_TAIL_EVENT_ARG(0));
-        }
-#if BR_FX_HAS_REVERB_RATE2
-        else if (c->reverb_rate2) {
-            br_fx_reverb_rate2(st, p, delayed, c, &rv_l, &rv_r
-                               BR_FX_TAIL_EVENT_ARG(0));
-        }
-#endif
-        else {
-            (void)br_fx_reverb(st, p, delayed, c, &rv_l, &rv_r
-                               BR_FX_TAIL_EVENT_ARG(0));
-        }
-#elif BR_FX_HAS_REVERB_RATE2
-        if (c->reverb_rate2) {
-            br_fx_reverb_rate2(st, p, delayed, c, &rv_l, &rv_r
-                               BR_FX_TAIL_EVENT_ARG(0));
-        } else {
-            (void)br_fx_reverb(st, p, delayed, c, &rv_l, &rv_r
-                               BR_FX_TAIL_EVENT_ARG(0));
-        }
-#else
-        (void)br_fx_reverb(st, p, delayed, c, &rv_l, &rv_r
-                           BR_FX_TAIL_EVENT_ARG(0));
-#endif
-        if (!s->reverb) rv_l = rv_r = 0;
-#if BR_FX_HAS_REVERB_RATE
-        {
-            uint32_t ramp_frames = br_fx_rate_samples(32u);
-#if BR_FX_NATIVE_RATE_CALIBRATION || BR_FX_NATIVE_RATE_48K
-            if (st->reverb_rate2_ramp < ramp_frames) {
-                rv_l = (rv_l * (int32_t)st->reverb_rate2_ramp) / (int32_t)ramp_frames;
-                rv_r = (rv_r * (int32_t)st->reverb_rate2_ramp) / (int32_t)ramp_frames;
-                ++st->reverb_rate2_ramp;
-            }
-#else
-            if (st->reverb_rate2_ramp < ramp_frames) {
-                rv_l = br_fx_div_pow2(rv_l * (int32_t)st->reverb_rate2_ramp, 5u);
-                rv_r = br_fx_div_pow2(rv_r * (int32_t)st->reverb_rate2_ramp, 5u);
-                ++st->reverb_rate2_ramp;
-            }
-#endif
-        }
-#endif
-        if (st->tail_samples) st->tail_storage = 1u;
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, i, BR_FX_PROGRESS_WET_MIX);
-        wet_gain = br_fx_tail_gain(st->tail_samples);
-        mod_direct = input + br_fx_wet_gain(modded - input, wet_gain);
-        rv_l = br_fx_wet_gain(rv_l, wet_gain);
-        rv_r = br_fx_wet_gain(rv_r, wet_gain);
-        delayed = mod_direct + br_fx_wet_gain(delayed - modded, wet_gain);
-        if (s->reverb) br_fx_reverb_output_diffuse(st, c, &rv_l, &rv_r);
-        if (st->tail_samples) --st->tail_samples;
-        st->previous_delay_wet = s->delay;
-        st->previous_reverb_wet = s->reverb;
-        st->previous_mod_mix = cfg->mod_mix;
-        {
-            int32_t centered = br_fx_div_pow2(mod_direct, 2u) +
-                br_fx_div_pow2(delayed - mod_direct, 2u);
-            track_left = centered + rv_l;
-            track_right = centered + rv_r;
-        }
-        if (pan != 64u) {
-#if BR_FX_PAN_COEFF_CACHE
-            br_fx_pan_stereo_cached(track_left, track_right, pan,
-                c->pan_left_q15, c->pan_right_q15, &track_left, &track_right);
-#else
-            br_fx_pan_stereo(track_left, track_right, pan, &track_left, &track_right);
-#endif
-        }
-        br_fx_progress_store(br_fx_progress_retained.words, progress_core, p, i, BR_FX_PROGRESS_OUTPUT);
-        br_fx_track_stereo[p][i][0] = track_left;
-        br_fx_track_stereo[p][i][1] = track_right;
-    }
-#endif
-#if BR_FX_BLOCK_STAGE_PIPELINE
 track_job_complete:
     if (pan_from != pan_to) {
         /* A silent-skipped track's rows are logically zero and a ramp of zeros is zero: skip the ramp. */
@@ -5846,9 +5103,9 @@ track_job_complete:
             BR_FX_PREPARE_INVOKE(br_fx_pan_ramp, br_fx_track_stereo[p], n, pan_from, pan_to);
         br_fx_pan_prev[p] = pan_to;
     }
-#endif
-#if BR_FX_GLOBAL_REVERB
     if (p == BR_GR_HOST && n && br_gr_separate_seq != br_fx_block_seq) br_gr_job(n);
+#if BR_FX_GLOBAL_DELAY
+    if (p == BR_GR_HOST && n && br_gd_separate_seq != br_fx_block_seq) BR_FX_PREPARE_INVOKE(br_gd_job, n);
 #endif
     br_fx_progress_store_force(br_fx_progress_retained.words, progress_core, p,
                                n ? n - 1u : 0u, BR_FX_PROGRESS_DONE);
@@ -5889,18 +5146,17 @@ BR_FX_RAM_AUDIO void br_fx_fusion_process_track(uint32_t p,
     uint32_t core = fm1_fault_diag_read_cpu_id();
     if (!br_fx_fusion_pending || p >= BR_PARTS || core > 1u ||
         (n && !input) || n != br_fx_job_n) return;
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
     if (br_fx_poly_mode && p != br_fx_poly_part) {
         memset(br_fx_track_stereo[p], 0, n * sizeof br_fx_track_stereo[p][0]);
         br_fx_track_silent_seq[p] = br_fx_block_seq;
-#if BR_FX_GLOBAL_REVERB
         br_gr_have[br_gr_cur][p] = 0u;
         if (p == BR_GR_HOST && n && br_gr_separate_seq != br_fx_block_seq) br_gr_job(n);
+#if BR_FX_GLOBAL_DELAY
+        if (p == BR_GR_HOST && n && br_gd_separate_seq != br_fx_block_seq) BR_FX_PREPARE_INVOKE(br_gd_job, n);
 #endif
         br_fx_fusion_done[p] = 1u;
         return;
     }
-#endif
     if (core == 1u) br_fx_process_track_input_cpu1(p, input, n
                                                    );
     else br_fx_process_track_job_impl(p, input, n
@@ -5913,10 +5169,23 @@ BR_FX_RAM_AUDIO uint32_t br_fx_fusion_cost(uint32_t p)
     return p < BR_PARTS ? br_fx_job_cost[p] : 0u;
 }
 
-#if BR_FX_GLOBAL_REVERB
 /* The shared reverb reads only the previous block's sends, so in a split graph it
  * can run as its own job on either core. The builder stamps the block; a stale
  * stamp never matches, so track 3 runs it unless this block's graph has the job. */
+#if BR_FX_GLOBAL_DELAY
+uint32_t br_fx_shared_delay_runs(void) { return br_gd_run; }
+void br_fx_fusion_shared_delay_separate(void) { br_gd_separate_seq = br_fx_block_seq; }
+uint32_t br_fx_shared_delay_cost(void) { return br_gd_cost_ticks; }
+BR_FX_PREPARE_CODE void br_fx_fusion_shared_delay(uint32_t n) {
+    if (br_fx_fusion_pending && n && n == br_fx_job_n &&
+        br_gd_separate_seq == br_fx_block_seq && br_gd_run) br_gd_job(n);
+}
+#else
+uint32_t br_fx_shared_delay_runs(void) { return 0u; }
+void br_fx_fusion_shared_delay_separate(void) { }
+uint32_t br_fx_shared_delay_cost(void) { return 0u; }
+void br_fx_fusion_shared_delay(uint32_t n) { (void)n; }
+#endif
 uint32_t br_fx_shared_reverb_runs(void) { return br_gr_run && br_gr_key_valid; }
 void br_fx_shared_reverb_separate(void) { br_gr_separate_seq = br_fx_block_seq; }
 uint32_t br_fx_shared_reverb_cost(void) {
@@ -5931,12 +5200,6 @@ BR_FX_RAM_AUDIO void br_fx_fusion_shared_reverb(uint32_t n)
     if (br_fx_fusion_pending && n && n == br_fx_job_n &&
         br_gr_separate_seq == br_fx_block_seq) br_gr_job(n);
 }
-#else
-uint32_t br_fx_shared_reverb_runs(void) { return 0u; }
-void br_fx_shared_reverb_separate(void) { }
-uint32_t br_fx_shared_reverb_cost(void) { return 0u; }
-void br_fx_fusion_shared_reverb(uint32_t n) { (void)n; }
-#endif
 
 /* Once per block; calls only the (XIP) prepare, so it shares its placement. */
 BR_FX_PREPARE_CODE uint32_t br_fx_fusion_prepare(
@@ -5952,6 +5215,9 @@ BR_FX_PREPARE_CODE uint32_t br_fx_fusion_prepare(
     br_fx_job_bus = bus;
     br_fx_job_n = n;
     BR_FX_PREPARE_TARGET(br_fx_prepare_block)(n);
+#if BR_FX_GLOBAL_DELAY
+    br_gd_fusion_committed = 0u;
+#endif
     for (p = 0; p < BR_PARTS; ++p) br_fx_fusion_done[p] = 0u;
 #if defined(FM1_DEVICE) && defined(BR_CPU1_AUDIO)
     FM1_CPU1_WORKER_BARRIER();
@@ -5964,8 +5230,36 @@ BR_FX_PREPARE_CODE uint32_t br_fx_fusion_prepare(
     return 1u;
 }
 
+#if BR_FX_GLOBAL_DELAY
+#endif
+
+#ifndef BR_FX_CANCEL_ENTRY_XIP
+#define BR_FX_CANCEL_ENTRY_XIP 0
+#endif
+#if BR_FX_CANCEL_ENTRY_XIP != 0 && BR_FX_CANCEL_ENTRY_XIP != 1
+#error "BR_FX_CANCEL_ENTRY_XIP must be 0 or 1"
+#endif
+#if BR_FX_CANCEL_ENTRY_XIP && !BR_FX_PREPARE_FLASH
+#error "BR_FX_CANCEL_ENTRY_XIP requires flash prepare"
+#endif
+#if BR_FX_CANCEL_ENTRY_XIP
+static inline __attribute__((always_inline)) void br_fx_fusion_cancel_impl(void)
+#else
 BR_FX_RAM_AUDIO void br_fx_fusion_cancel(void)
+#endif
 {
+#if BR_FX_GLOBAL_DELAY
+    /* Callers park or join both workers before cancellation. Never expose a
+     * partially produced block as the next shared-delay input. */
+    if (br_fx_fusion_pending && !br_gd_fusion_committed) {
+        uint32_t i;
+        for (i = 0u; i < br_gd_block_n; ++i) {
+            uint32_t at = (br_gd_block_cursor + i) % (2u * BR_BLOCK);
+            br_gd_send[0][at] = br_gd_send[1][at] = 0;
+        }
+        br_gd_have[0] = br_gd_have[1] = 0u;
+    }
+#endif
     br_fx_fusion_pending = 0u;
 #if !BR_AUDIO_FUSION_ONLY_BUILD
     br_fx_pipeline_keys = 0;
@@ -5973,6 +5267,14 @@ BR_FX_RAM_AUDIO void br_fx_fusion_cancel(void)
     br_fx_pipeline_cpu0_only = 0u;
 #endif
 }
+#if BR_FX_CANCEL_ENTRY_XIP
+/* Fault/drop callers use the existing indirect cross-region entry. Normal
+ * completion retains the inline RAM path below. */
+BR_FX_PREPARE_CODE __attribute__((noinline)) void br_fx_fusion_cancel(void)
+{
+    br_fx_fusion_cancel_impl();
+}
+#endif
 
 /* Only call after both source actors have stopped writing fusion state. */
 uint32_t br_fx_fusion_complete(
@@ -6062,7 +5364,6 @@ static inline __attribute__((always_inline)) void br_fx_scale_q12_clip_range(
     int32_t *samples, uint32_t count, uint32_t gain)
 {
     uint32_t i;
-#if FM1_AUDIO_GAIN_Q12_FASTPATH
     if (gain == 0u) {
         for (i = 0u; i < count; ++i) samples[i] = 0;
         return;
@@ -6074,7 +5375,6 @@ static inline __attribute__((always_inline)) void br_fx_scale_q12_clip_range(
         }
         return;
     }
-#endif
     for (i = 0u; i < count; ++i) {
         int32_t value = fm1_scale_q12(samples[i], gain);
         samples[i] = value > 32767 ? 32767 : value < -32767 ? -32767 : value;
@@ -6089,12 +5389,82 @@ static inline __attribute__((always_inline)) void br_fx_scale_q12_clip_range(
 BR_AUDIO_API int16_t *br_fx_echo_line(uint32_t part, uint32_t *samples)
 {
     if (part >= BR_PARTS) return 0;
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
-    if (br_fx_poly_loaned) { *samples = 0u; return 0; }
+#if BR_FX_GLOBAL_DELAY
+    /* Punch uses physical 3 when logical track 0 is selected, leaving the
+     * shared global line alone. Wait for any borrower of that line. */
+    if (part == 0u && (br_fx_delay_lent & (1u << BR_DRUM_PART))) { *samples = 0u; return 0; }
 #endif
+    if (br_fx_poly_loaned) { *samples = 0u; return 0; }
+    if (br_fx_delay_lent & (1u << part)) { *samples = 0u; return 0; }
     *samples = BR_FX_DELAY_SAMPLES;
+#if BR_FX_GLOBAL_DELAY
+    return br_delay_line[part == 0u ? BR_DRUM_PART : part];
+#else
     return BR_POLY_DELAY_LINE(part);
+#endif
 }
+
+#if BR_CHORD_VOICE
+/* Whether track p's delay line is free to lend without changing any sound: send 0, the line provably empty,
+ * no output crossfade, not lent, not borrowed by whole-unit polyphony. Audio context (CPU0, before the jobs). */
+BR_AUDIO_API uint32_t br_fx_delay_free(uint32_t p)
+{
+    if (p >= BR_PARTS || (br_fx_delay_lent & (1u << p))) return 0u;
+#if BR_FX_GLOBAL_DELAY
+    if (p == 0u) {
+        uint32_t track;
+        if (br_gd_run || br_gd_pending || br_gd_state.delay_ring || br_gd_state.delay_output_xfade_left ||
+            br_gd_have[0] || br_gd_have[1]) return 0u;
+        for (track = 0u; track < BR_PARTS; ++track)
+            if (br_fx_sound_at(track)->delay) return 0u;
+    }
+#endif
+    if (br_fx_poly_loaned) return 0u;
+#if BR_FX_GLOBAL_DELAY
+    return 1u; /* nonzero sends no longer own any per-track ring */
+#else
+    return br_fx_sound_at(p)->delay == 0u && br_fx_controls[p].delay_amount == 0u &&
+        !br_fx_track[p].delay_ring && !br_fx_track[p].delay_output_xfade_left;
+#endif
+}
+/* Lends track p's whole delay line (BR_FX_DELAY_SAMPLES 16-bit samples). With in_use, also a line whose delay
+ * is playing: its echo stops until the line comes back.
+ * The delay stops touching the line from the next br_fx_prepare_block; a job of the previous block may still
+ * be running, so the borrower waits a few blocks before writing it. Returns 0 if refused. */
+BR_AUDIO_API uint8_t *br_fx_delay_lend(uint32_t p, uint32_t in_use)
+{
+    if (p >= BR_PARTS || (br_fx_delay_lent & (1u << p)) || br_punch_effect) return 0;
+    if (br_fx_poly_loaned) return 0;
+    if (!in_use && !br_fx_delay_free(p)) return 0;
+    br_fx_delay_lent |= 1u << p;
+#if BR_FX_GLOBAL_DELAY
+    return (uint8_t *)br_delay_line[p];
+#else
+    return (uint8_t *)BR_POLY_DELAY_LINE(p);
+#endif
+}
+/* Gives the line back, zeroed (the state delay_ring 0 promises); the delay's controls are rebuilt next block. */
+BR_AUDIO_API void br_fx_delay_unlend(uint32_t p)
+{
+    if (p >= BR_PARTS || !(br_fx_delay_lent & (1u << p))) return;
+#if BR_FX_GLOBAL_DELAY
+    memset(br_delay_line[p], 0, sizeof br_delay_line[p]);
+    if (p == 0u) {
+        memset(&br_gd_state, 0, sizeof br_gd_state);
+        memset(br_gd_send, 0, sizeof br_gd_send);
+        br_gd_have[0] = br_gd_have[1] = 0u;
+        br_gd_pending = br_gd_run = 0u;
+        br_gd_out_seq = br_fx_block_seq - 1u;
+    }
+#else
+    memset(BR_POLY_DELAY_LINE(p), 0, sizeof br_delay_line[p]);
+#endif
+    br_fx_track[p].delay_ring = 0u;
+    br_fx_track[p].delay_output_xfade_left = 0u;
+    br_fx_control_key_valid &= ~(1u << p);
+    br_fx_delay_lent &= ~(1u << p);
+}
+#endif
 
 BR_FX_RAM_AUDIO BR_AUDIO_API uint32_t br_fx_worker_track_batch(void *opaque_batch)
 {
@@ -6103,9 +5473,7 @@ BR_FX_RAM_AUDIO BR_AUDIO_API uint32_t br_fx_worker_track_batch(void *opaque_batc
 #if BR_FX_FINISH_MASTER_STREAM
     if (opaque_batch == &br_fx_finish_stream_job) {
         uint32_t master_active, base = 0u;
-#if BR_FX_GLOBAL_REVERB
         uint32_t gr_active;
-#endif
 #if BR_MASTER_SPLIT_CORES && BR_FILTER_LADDER && BR_MASTER_SPLIT_RUN
         uint32_t split = 0u;
 #endif
@@ -6126,9 +5494,7 @@ BR_FX_RAM_AUDIO BR_AUDIO_API uint32_t br_fx_worker_track_batch(void *opaque_batc
         master_active = BR_FX_MASTER_PREPARE_TARGET(
             br_master_fx_begin_block)(br_fx_finish_stream_job.n);
         BR_IDLE_STAMP(23);                        /* after the pre hook and the master begin_block */
-#if BR_FX_GLOBAL_REVERB
         gr_active = br_gr_run;
-#endif
         BR_IDLE_VAL(BR_TS_CPU1_FLAGS, (master_active ? 1u : 0u) | (br_gr_run ? 2u : 0u));
 #if BR_MASTER_SPLIT_CORES && BR_FILTER_LADDER && BR_MASTER_SPLIT_RUN
         split = BR_FX_FLASH_CALL(br_master_split_begin, master_active, br_fx_finish_stream_job.n);
@@ -6160,6 +5526,38 @@ BR_FX_RAM_AUDIO BR_AUDIO_API uint32_t br_fx_worker_track_batch(void *opaque_batc
             }
             FM1_CPU1_WORKER_BARRIER();
             BR_IDLE_LAP(BR_TS_ACC_WAITP, trace_lap);
+#if BR_FX_STREAM_COALESCE_READY && !BR_MASTER_WOW_RANGE_REMAINDER_ACTIVE
+            /* Only consume work that is already published. While a centered,
+             * stable WOW tail cannot expire in this block, neither the ladder
+             * fast path nor the silence skip can change across 16-frame ranges. */
+            if (master_active
+#if BR_MASTER_SPLIT_CORES && BR_FILTER_LADDER && BR_MASTER_SPLIT_RUN
+                && !split
+#endif
+                && br_master_state.controls_stable && br_master_state.wow &&
+                br_master_state.wow_tail >= br_fx_finish_stream_job.n - base &&
+                (br_master_state.filter == 63u || br_master_state.filter == 64u)
+#if BR_FILTER_LADDER
+                && !br_master_state.ladder_pre && !br_master_state.ladder[0].mix &&
+                !br_master_state.ladder[1].mix
+#endif
+                ) {
+                uint32_t ready = BR_FX_STREAM_LOAD_PRODUCED(&br_fx_finish_stream_job);
+#if defined(BR_FX_STREAM_COALESCE_TEST)
+                if (br_fx_coalesce_test_cap && ready > base + br_fx_coalesce_test_cap)
+                    ready = base + br_fx_coalesce_test_cap;
+#endif
+                if (ready > end && ready <= br_fx_finish_stream_job.n &&
+                    (ready == br_fx_finish_stream_job.n || !(ready & 15u))) {
+                    /* Pair the newer frontier load with its publication. */
+                    FM1_CPU1_WORKER_BARRIER();
+                    end = ready;
+#if defined(BR_FX_STREAM_COALESCE_TEST)
+                    ++br_fx_coalesce_test_hits;
+#endif
+                }
+            }
+#endif
 #if BR_MASTER_SPLIT_CORES && BR_FILTER_LADDER && BR_MASTER_SPLIT_RUN
             if (split) {
                 if (!BR_FX_FLASH_CALL(br_master_split_step, br_fx_finish_stream_job.out,
@@ -6168,9 +5566,11 @@ BR_FX_RAM_AUDIO BR_AUDIO_API uint32_t br_fx_worker_track_batch(void *opaque_batc
             } else
 #endif
             {
-#if BR_FX_GLOBAL_REVERB
-            if (gr_active) br_gr_add_range(br_fx_finish_stream_job.out, base, end);
+            if (gr_active
+#if BR_FX_GLOBAL_DELAY
+                || br_gd_run
 #endif
+                ) br_gr_add_range(br_fx_finish_stream_job.out, base, end);
             BR_IDLE_LAP(BR_TS_ACC_REVERB, trace_lap);
             }
 #if BR_MASTER_SPLIT_CORES && BR_FILTER_LADDER && BR_MASTER_SPLIT_RUN
@@ -6328,16 +5728,7 @@ static BR_FX_RAM_AUDIO void br_fx_build_batches(void)
 
 static BR_FX_RAM_AUDIO void br_fx_mute_block(int32_t *out, uint32_t n);
 
-#if BR_FX_SILENT_FINISH
-#if BR_COMP_GAIN_UPDATE_RATE8
 #define BR_FX_COMP_IDLE_STEPS 8u
-#elif BR_COMP_GAIN_UPDATE_RATE4
-#define BR_FX_COMP_IDLE_STEPS 4u
-#elif BR_COMP_GAIN_UPDATE_RATE2
-#define BR_FX_COMP_IDLE_STEPS 2u
-#else
-#define BR_FX_COMP_IDLE_STEPS 1u
-#endif
 /* True when the compressor sits at its zero-input fixed point: envelope and
  * hold at zero, unity gain and target, no reduction and no pending reseed.
  * With a zero detector each gain-update period then leaves every state
@@ -6348,10 +5739,8 @@ static BR_FX_RAM_AUDIO uint32_t br_fx_comp_at_rest(uint32_t n)
     if (n % BR_FX_COMP_IDLE_STEPS) return 0u;
     return br_comp_envelope == 0 && br_comp_hold_left == 0u &&
         br_comp_gain_q15 == 32768u && br_comp_reduction_q15 == 0u
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
         && !br_comp_gain_target_reseed && br_comp_gain_target_valid &&
         br_comp_gain_target_from_q15 == 32768u && br_comp_gain_target_to_q15 == 32768u
-#endif
         ;
 }
 
@@ -6376,7 +5765,6 @@ static BR_FX_RAM_AUDIO uint32_t br_fx_finish_inputs_silent(
     }
     return !comp_active || br_fx_comp_at_rest(n);
 }
-#endif
 
 /* CPU0 publishes post-track-FX peaks to the foreground; the shared reverb and
  * master processing are later and have no independent per-track outputs. */
@@ -6393,6 +5781,26 @@ static void br_fx_meter_capture(int32_t bus[BR_PARTS][BR_BLOCK], uint32_t n, uin
 {
     for (uint32_t p = 0; p < BR_PARTS; ++p) {
         uint32_t peak = 0;
+#if BR_FX_METER_SCAN_SPECIALIZE
+        if (dry) {
+            /* The two dry channels are identical. Unsigned magnitude before
+             * shifting matches signed division toward zero, including INT_MIN. */
+            for (uint32_t i = 0; i < n; ++i) {
+                int32_t value = bus[p][i];
+                uint32_t magnitude = (value < 0 ? 0u - (uint32_t)value : (uint32_t)value) >> 2;
+                if (magnitude > peak) peak = magnitude;
+            }
+        } else if (br_fx_track_silent_seq[p] != br_fx_block_seq) {
+            for (uint32_t i = 0; i < n; ++i) {
+                int32_t l = br_fx_track_stereo[p][i][0];
+                int32_t r = br_fx_track_stereo[p][i][1];
+                uint32_t al = l < 0 ? 0u - (uint32_t)l : (uint32_t)l;
+                uint32_t ar = r < 0 ? 0u - (uint32_t)r : (uint32_t)r;
+                if (al > peak) peak = al;
+                if (ar > peak) peak = ar;
+            }
+        }
+#else
         for (uint32_t i = 0; i < n; ++i) {
             int32_t l = dry ? bus[p][i] : br_fx_track_stereo[p][i][0];
             if (dry) l = l < 0 ? -(int32_t)((0u - (uint32_t)l) >> 2) : l >> 2;
@@ -6402,6 +5810,7 @@ static void br_fx_meter_capture(int32_t bus[BR_PARTS][BR_BLOCK], uint32_t n, uin
             if (al > peak) peak = al;
             if (ar > peak) peak = ar;
         }
+#endif
         if (peak > 32768u) peak = 32768u;
         uint32_t previous = br_fx_meter_value[p];
         uint32_t fall = previous > 8u ? previous - (previous >> 3) : 0u;
@@ -6458,14 +5867,31 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
     )
 {
     uint32_t i, p;
+#if BR_FX_STREAM_METER_AFTER_PUBLISH && BR_AUDIO_FUSION_ONLY_BUILD && \
+    BR_FX_FINISH_MASTER_STREAM && (BR_COMP_FINISH_SUM_FOLD)
+#define BR_FX_DEFER_STREAM_METER 1
+#else
+#define BR_FX_DEFER_STREAM_METER 0
+#endif
 #if BR_AUDIO_FUSION_ONLY_BUILD
+#if BR_FX_DEFER_STREAM_METER
+    const uint32_t meter_enabled_at_entry = br_fx_meter_enabled;
+    if (meter_enabled_at_entry) {
+#else
     if (br_fx_meter_enabled) {
+#endif
+#if !BR_FX_METER_SCAN_SPECIALIZE
+        /* Without the silent-finish path, this is also the finish mix's
+         * materialization point, so it cannot be removed. */
         BR_FX_PREPARE_INVOKE(br_fx_materialize_silent_rows, 0u, BR_PARTS, n);
+#endif
+#if !BR_FX_DEFER_STREAM_METER
         void (*volatile capture_fn)(int32_t [BR_PARTS][BR_BLOCK], uint32_t, uint32_t) = br_fx_meter_capture;
 #if BR_FX_MASTER_FRAME_INLINE_FINISH
         capture_fn(bus, n, dry_center);
 #else
         capture_fn(bus, n, br_fx_dry_center && !comp_active);
+#endif
 #endif
     }
 #endif
@@ -6481,7 +5907,11 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
 #endif
                                                );
     /* Silent inputs, no shared-reverb return, master state at rest: nothing for CPU1 to do in parallel. */
-    stream_skip = n && inputs_silent && !br_gr_run && BR_FX_PREPARE_INVOKE(br_fx_idle_master_rest);
+    stream_skip = n && inputs_silent && !br_gr_run
+#if BR_FX_GLOBAL_DELAY
+        && !br_gd_run
+#endif
+        && BR_FX_PREPARE_INVOKE(br_fx_idle_master_rest);
 #endif
 #if BR_FX_FINISH_MASTER_STREAM
     uint32_t stream_active = 0u;
@@ -6510,11 +5940,7 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
         ) {
         br_fx_finish_stream_job.out = out;
         br_fx_finish_stream_job.n = n;
-#if BR_AUDIO_DEFER_POST_JOIN
         br_fx_finish_stream_job.pre = br_post_join.pending ? br_engine_post_join_run : 0;
-#else
-        br_fx_finish_stream_job.pre = 0;
-#endif
 #if BR_FX_STREAM_OUTPUT_SCALE && defined(FM1_DEVICE)
         br_fx_finish_stream_job.scale = br_fx_output_scale_request;
         br_fx_finish_stream_job.gain_q12 = br_fx_output_gain_q12;
@@ -6542,7 +5968,6 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
 #endif
         master_active = BR_FX_MASTER_PREPARE_TARGET(br_master_fx_begin_block)(n);
 #endif
-#if BR_FX_SILENT_FINISH
     /* Every input is zero and the compressor is at rest: each frame would add
      * zero to the output, so skip the per-frame mix (exactly equivalent). */
 #if BR_IDLE_SKIP_STREAM_ON
@@ -6569,7 +5994,7 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
         FM1_CPU1_WORKER_BARRIER();
     }
 #endif
-#if BR_COMP_BLOCK_LOCAL_STATE && BR_COMP_INPLACE_TRACKS && BR_COMP_FINISH_SUM_FOLD
+#if BR_COMP_FINISH_SUM_FOLD
 #define BR_FX_COMP_LOCAL_ACTIVE 1
     br_comp_local_t comp_local;
     if (comp_active) br_comp_local_load(&comp_local);
@@ -6582,10 +6007,18 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
 #define BR_FX_COMP_HOISTED 1
 #endif
 #endif
-    for (; i < n; ++i) {
-#else
-    for (i = 0; i < n; ++i) {
+#if BR_COMP_INCLUDED_ROW_HOIST && BR_COMP_FINISH_SUM_FOLD
+    /* Build an ascending list once. An invalid protected part includes all
+     * four rows, exactly as the original per-track exclusion did. */
+    const int32_t (*comp_rows[BR_PARTS])[2];
+    uint32_t comp_row_count = 0u;
+    if (comp_active && br_comp_cached.source != BR_COMP_ALL) {
+        const uint32_t excluded = br_fx_comp_key_part;
+        for (p = 0u; p < BR_PARTS; ++p)
+            if (p != excluded) comp_rows[comp_row_count++] = br_fx_track_stereo[p];
+    }
 #endif
+    for (; i < n; ++i) {
 #if BR_FX_FINISH_MASTER_STREAM && defined(BR_SOURCE_QUEUE_TEST) && \
     defined(BR_FX_STREAM_TEST_CLOCK)
         if (stream_active && i && ((i & 15u) == 0u)) {
@@ -6603,7 +6036,6 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
             right = left;
         } else {
 #endif
-#if BR_COMP_INPLACE_TRACKS
 #if BR_COMP_FINISH_SUM_FOLD
         if (comp_active) {
             int32_t key = 0, detector = 0;
@@ -6635,12 +6067,23 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
                 if (br_comp_abs(right) > detector) detector = br_comp_abs(right);
             } else {
                 detector = br_comp_abs(key);
+#if BR_COMP_INCLUDED_ROW_HOIST
+                /* Three rows for a valid protected part; retain the fourth
+                 * for invalid part IDs. Keep the original addition order. */
+                left += comp_rows[0][i][0]; right += comp_rows[0][i][1];
+                left += comp_rows[1][i][0]; right += comp_rows[1][i][1];
+                left += comp_rows[2][i][0]; right += comp_rows[2][i][1];
+                if (comp_row_count == BR_PARTS) {
+                    left += comp_rows[3][i][0]; right += comp_rows[3][i][1];
+                }
+#else
                 for (p = 0; p < BR_PARTS; ++p) {
                     if (p != protected_part) {
                         left += br_fx_track_stereo[p][i][0];
                         right += br_fx_track_stereo[p][i][1];
                     }
                 }
+#endif
             }
 #if defined(BR_FX_COMP_LOCAL_ACTIVE)
             combined_q = br_comp_local_next(&comp_local, detector, source);
@@ -6681,43 +6124,6 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
             right += br_fx_track_stereo[p][i][1];
         }
 #endif
-#else
-#if BR_FX_FINISH_DIRECT_SUM
-        if (!comp_active) {
-            /* The common compressor-bypassed case can sum directly from the
-             * track rows instead of materializing the temporary stereo/key
-             * arrays used by the sidechain path. */
-            for (p = 0; p < BR_PARTS; ++p) {
-                left += br_fx_track_stereo[p][i][0];
-                right += br_fx_track_stereo[p][i][1];
-            }
-        } else
-#endif
-        {
-        int32_t tracks[BR_PARTS][2];
-        int32_t keys[BR_PARTS];
-        for (p = 0; p < BR_PARTS; ++p) {
-            tracks[p][0] = br_fx_track_stereo[p][i][0];
-            tracks[p][1] = br_fx_track_stereo[p][i][1];
-        }
-        if (comp_active) {
-            if (br_fx_comp_key_part < BR_PARTS) {
-                p = br_fx_comp_key_part;
-#if BR_AUDIO_FUSION_ONLY_BUILD
-                keys[p] = br_fx_job_kit[p] ? br_comp_key[p][i] : bus[p][i];
-#else
-                keys[p] = br_fx_job_kit[p] ?
-                    (br_fx_pipeline_keys ? br_fx_pipeline_keys[p][i] : br_comp_key[p][i]) : bus[p][i];
-#endif
-            }
-            br_comp_process_tracks(tracks, keys);
-        }
-        for (p = 0; p < BR_PARTS; ++p) {
-            left += tracks[p][0];
-            right += tracks[p][1];
-        }
-        }
-#endif
 #if BR_FX_MASTER_FRAME_INLINE_FINISH
         }
 #endif
@@ -6725,7 +6131,7 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
         out[2u * i + 1u] += right;
 #if BR_FX_FINISH_MASTER_FUSE
 #if !BR_FX_FINISH_MASTER_STREAM
-        if (master_active) br_master_fx_process_frame(&out[2u * i]);
+        if (master_active) BR_MASTER_FRAME_CALL(&out[2u * i]);
 #endif
 #endif
 #if BR_FX_FINISH_MASTER_STREAM
@@ -6745,6 +6151,18 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
 #if defined(BR_FX_COMP_LOCAL_ACTIVE)
     if (comp_active) br_comp_local_store(&comp_local);
 #endif
+#if BR_FX_DEFER_STREAM_METER
+    /* Pre-compressor rows and dry bus survive the sum-fold mixer. When
+     * streaming, CPU1 only consumes out and post-join only reads the bus. */
+    if (meter_enabled_at_entry) {
+        void (*volatile capture_fn)(int32_t [BR_PARTS][BR_BLOCK], uint32_t, uint32_t) = br_fx_meter_capture;
+#if BR_FX_MASTER_FRAME_INLINE_FINISH
+        capture_fn(bus, n, dry_center);
+#else
+        capture_fn(bus, n, br_fx_dry_center && !comp_active);
+#endif
+    }
+#endif
 #if defined(FM1_DEVICE) && (!defined(FM1_DEVELOPMENT_DIAGNOSTICS) || FM1_DEVELOPMENT_DIAGNOSTICS)
     br_tail_stamp[BR_TAIL_MIX_END] = fm1_ticks();
 #endif
@@ -6752,12 +6170,10 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
     /* All slices are published: take channel 1 of the master low-pass behind C1's scan instead of waiting. */
     if (stream_active) BR_FX_FLASH_CALL(br_master_split_cpu0, out, n);
 #endif
-#if BR_FX_GLOBAL_REVERB
 #if BR_FX_FINISH_MASTER_STREAM
     if (!stream_active)
 #endif
         br_gr_add_range(out, 0u, n);
-#endif
 #if BR_FX_FINISH_MASTER_STREAM && BR_FX_FINISH_MASTER_FUSE
     if (!stream_active && master_active)
         br_master_fx_process_range(out, 0u, n);
@@ -6765,9 +6181,6 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
 #if BR_FX_FINISH_MASTER_STREAM && \
     ((defined(FM1_DEVICE) && defined(BR_CPU1_AUDIO)) || defined(BR_SOURCE_QUEUE_TEST))
     if (stream_active) {
-        /* At least 18,415 ticks, on the unit until the half's source deadline
-         * (br_fx_stream_wait). Only the wait guard changes; successful DSP
-         * output and controls are unchanged. */
         BR_IDLE_STAMP(BR_TS_CPU0_MIX_END);
         uint32_t stream_status = stream_wait_fn(stream_sequence,
             BR_AUDIO_STREAM_WAIT_MIN_TICKS, &stream_result);
@@ -6801,7 +6214,11 @@ static BR_FX_RAM_AUDIO void br_fx_finish_block(
         /* Silent inputs added nothing, no reverb return, the master did nothing: the output is all zero. With the
          * limiter at rest (limit_cut == 0) br_master_limit_block would scan the zeros and return without a store,
          * so skip it, and let the platform skip the scale and the shift of the zero buffer. */
-        if (n && inputs_silent && !br_gr_run && !master_active && !br_master_state.limit_cut)
+        if (n && inputs_silent && !br_gr_run && !master_active && !br_master_state.limit_cut
+#if BR_FX_GLOBAL_DELAY
+            && !br_gd_run
+#endif
+            )
             br_fx_out_zero = 1u;
         else
 #endif
@@ -6837,6 +6254,9 @@ static BR_FX_RAM_AUDIO void br_fx_process_ram(int32_t bus[BR_PARTS][BR_BLOCK], i
         for (p = 0; p < BR_PARTS; ++p)
             if (!br_fx_fusion_done[p]) complete = 0u;
         if (complete) {
+#if BR_FX_GLOBAL_DELAY
+            br_gd_fusion_committed = 1u;
+#endif
 #if BR_FX_MASTER_FRAME_INLINE_FINISH
             br_fx_finish_block(bus, out, n, br_fx_comp_active, 0u);
 #else
@@ -6844,7 +6264,11 @@ static BR_FX_RAM_AUDIO void br_fx_process_ram(int32_t bus[BR_PARTS][BR_BLOCK], i
 #endif
         }
         else br_fx_mute_block(out, n);
+#if BR_FX_CANCEL_ENTRY_XIP
+        br_fx_fusion_cancel_impl();
+#else
         br_fx_fusion_cancel();
+#endif
         return;
     }
     br_fx_job_n = n;
@@ -6872,7 +6296,7 @@ static BR_FX_RAM_AUDIO void br_fx_process_ram(int32_t bus[BR_PARTS][BR_BLOCK], i
                 br_fx_div_pow2(bus[2][i], 2u) + br_fx_div_pow2(bus[3][i], 2u);
             out[2u * i] += mixed;
             out[2u * i + 1u] += mixed;
-            if (master_active) br_master_fx_process_frame(&out[2u * i]);
+            if (master_active) BR_MASTER_FRAME_CALL(&out[2u * i]);
         }
         }
 #else
@@ -7163,9 +6587,13 @@ BR_AUDIO_API int br_fx_quiet(void)
 {
     uint32_t p;
     for (p = 0; p < BR_PARTS; ++p) if (br_fx_track[p].tail_samples) return 0;
-#if BR_FX_GLOBAL_REVERB
-    if (!br_gr_rv.idle) return 0;
+#if BR_FX_GLOBAL_DELAY
+    /* An enabled send advances the shared clock on silence but is not itself
+     * audible activity: quiet depends on buffered input, fades and the ring. */
+    if (br_gd_state.delay_ring || br_gd_state.delay_output_xfade_left ||
+        br_gd_pending || br_gd_have[0] || br_gd_have[1]) return 0;
 #endif
+    if (!br_gr_rv.idle) return 0;
     /* filter_tail also covers the master ladder (see br_master_ladder_frame). */
     return br_master_state.filter_tail == 0u && br_master_state.wow_tail == 0u;
 }

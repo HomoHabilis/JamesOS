@@ -129,7 +129,7 @@ int main(void)
         host_dot_missing=0u; host_dot_presence_watch=1u;
         btn(BTN_HOME); run_ms(350u);
         host_dot_presence_watch=0u;
-        CHECK(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == ((k + 1u) & 1u),
+        CHECK(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == (BR_PRODUCT_SMK37 ? (k + 1u) % 3u == 0u ? 0u : (k + 1u) % 3u == 1u ? 4u : 1u : ((k + 1u) & 1u)),
               "HOME press %u changes page", k);
         CHECK(!host_dot_missing, "HOME transition %u dots disappeared on %u LCD writes", k, host_dot_missing);
     }

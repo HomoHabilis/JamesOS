@@ -19,9 +19,6 @@
 #define FM1_FAULT_C0_POPFRAME_SIDECAR 1
 #endif
 
-#ifndef FM1_TIMER5_USB_PHASE
-#define FM1_TIMER5_USB_PHASE 1
-#endif
 
 #ifndef FM1_TIMER5_RAM
 #define FM1_TIMER5_RAM 1

@@ -1,4 +1,3 @@
-/* Host-only streaming-pair/project composition; no device binding. */
 #ifndef FM1_PATTERN_PAIR_PROJECT_H
 #define FM1_PATTERN_PAIR_PROJECT_H
 #include "pattern_pair_stream.h"

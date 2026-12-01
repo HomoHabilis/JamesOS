@@ -478,8 +478,7 @@ void fm1_fault_c0_stack_window_capture_from_frame(uint32_t fault_count,
 #endif
 
 /* Optional retained bytes around a fatal PC in the two fixed executable RAM
- * sections. The default-off path adds no runtime code or retained storage.
- * Keep this after the existing 80/420/72-byte records in linker order. */
+ * sections. Keep this after the existing 80/420/72-byte records in linker order. */
 #ifndef FM1_FAULT_RAM_CODE_SIDECAR
 #define FM1_FAULT_RAM_CODE_SIDECAR 1
 #endif

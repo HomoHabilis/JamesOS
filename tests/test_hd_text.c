@@ -1,21 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Host test for the HD text renderer (firmware/src/gfx_hd_text.h).
+/* Host test for the text renderer (firmware/src/gfx_hd_text.h).
  *
- * Built and run by tests/run_hd_text.py. The pixel renderer it compares with
- * (br_widget_text_width / br_widget_text_scaled) is the removed standard
- * interface's, kept below; the font data is the firmware's. Uses the real strip
- * canvas from gfx.c.
+ * Built and run by tests/run_hd_text.py. Uses the real strip canvas from gfx.c.
  *
- *   (a) metrics: for every character and scale, the HD advance is at most
- *       the pixel advance (so no string gets wider), digits share one
- *       advance, the HD glyph stays in its 8*scale rows and at most 1 px
- *       outside its pixel cell horizontally, and it has ink exactly when the
- *       pixel glyph has; hd_text_width_scaled agrees with what hd_text draws
- *       (the ink of a run ends on its measured width) and is never more than
- *       the pixel width; the next character lands where hd_text_advance says;
- *   (b) a specimen sheet (pixel line, HD line below) rendered strip by strip
- *       (240 x 40, as on the device) and checked pixel-identical to the same
- *       scene drawn on one tall canvas, so strip seams cannot show.
+ *   (a) metrics: for every character and scale, the advance is at most the
+ *       cell advance (james_font.h, so no string outgrows its layout), digits
+ *       share one advance, the glyph stays in its 8*scale rows and at most
+ *       1 px outside its cell horizontally, and everything but the space has
+ *       ink (a hollow box where a scale has no glyph); hd_text_width_scaled
+ *       agrees with what hd_text draws (the ink of a run ends on its measured
+ *       width) and is never more than the cell width; the next character
+ *       lands where hd_text_advance says;
+ *   (b) a specimen sheet rendered strip by strip (240 x 40, as on the device)
+ *       and checked pixel-identical to the same scene drawn on one tall
+ *       canvas, so strip seams cannot show.
  *
  * Usage: test_hd_text SPECIMEN.ppm */
 #include <assert.h>
@@ -33,30 +31,14 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 }
 #include "../firmware/src/gfx.c"
 #include "../firmware/src/gfx_hd_text.h"
-/* br_widget_text_width, br_widget_text_scaled: the pixel font's renderer, the reference the
- * HD metrics are held to. This is the standard-interface code of instrument_widgets.c as it was
- * before that interface was removed (the firmware now draws only HD text), kept here verbatim. */
+/* The width of a run in whole cells: the measure the screens were laid out with, which a
+ * drawn run must never exceed. */
 static int32_t br_widget_text_width(const char *text)
 {
     int32_t n = 0;
     if (!text) return 0;
     while (*text) n += (int32_t)james_font_width((uint8_t)*text++) + 1;
     return n ? n - 1 : 0;
-}
-static void br_widget_text_scaled(int32_t x, int32_t y, const char *text, uint16_t color, int32_t scale)
-{
-    if (!text) return;
-    while (*text) {
-        uint8_t ch = (uint8_t)*text++;
-        uint32_t width = james_font_width(ch);
-        for (uint32_t row = 0; row < 8u; ++row) {
-            uint8_t bits = james_font_row(ch, row);
-            for (uint32_t col = 0; col < width; ++col)
-                if (bits & (1u << (width - 1u - col)))
-                    cv_rect(x + (int32_t)col * scale, y + (int32_t)row * scale, scale, scale, color);
-        }
-        x += ((int32_t)width + 1) * scale;
-    }
 }
 
 static int failures;
@@ -87,11 +69,11 @@ static void test_metrics(void)
     CHECK(hd_text_width(0) == 0 && hd_text_width("") == 0, "width of NULL / empty");
     for (int32_t s = 1; s <= 3; ++s) {
         int32_t digit = -1;
-        /* runs: never wider than the pixel font; the ink ends on the measured width */
+        /* runs: never wider than their cells; the ink ends on the measured width */
         for (unsigned i = 0; runs[i]; ++i) {
             const int32_t w = hd_text_width_scaled(runs[i], s), X = 8;
             ink_t ink;
-            CHECK(w <= br_widget_text_width(runs[i]) * s, "\"%s\" scale %d: HD width %d > pixel %d",
+            CHECK(w <= br_widget_text_width(runs[i]) * s, "\"%s\" scale %d: width %d > cells %d",
                   runs[i], (int)s, (int)w, (int)(br_widget_text_width(runs[i]) * s));
             if (s == 1) CHECK(hd_text_width(runs[i]) == w, "hd_text_width(\"%s\")", runs[i]);
             if (!*runs[i]) continue;
@@ -107,23 +89,19 @@ static void test_metrics(void)
             const int32_t adv = hd_text_advance((uint8_t)ch, 0, s);
             const int32_t X = 16, Y = 4;
             const uint8_t *bits;
-            ink_t px, hd;
+            ink_t hd;
             if (hd_text_glyph((uint8_t)ch, s, &bits)) hd_glyphs[s]++;
-            CHECK(adv >= s && adv <= pixel_adv, "advance '%c' scale %d: %d (pixel %d)", ch, (int)s, (int)adv, (int)pixel_adv);
+            CHECK(adv >= s && adv <= pixel_adv, "advance '%c' scale %d: %d (cell %d)", ch, (int)s, (int)adv, (int)pixel_adv);
             CHECK(hd_text_width_scaled(one, s) == adv - s, "width '%c' scale %d", ch, (int)s);
             if (ch >= '0' && ch <= '9') {
                 if (digit < 0) digit = adv;
                 CHECK(adv == digit, "digit '%c' scale %d: advance %d, '0' has %d (digits are tabular)", ch, (int)s, (int)adv, (int)digit);
             }
-            /* pixel glyph alone */
-            cv_begin(80, 8u * (uint32_t)s + 8u, C_BLACK); cv_oy = 0;
-            br_widget_text_scaled(X, Y, one, C_WHITE, s);
-            px = ink_box();
-            /* HD glyph alone */
+            /* the glyph alone: ink for everything but the space (a hollow box where there is no glyph) */
             cv_begin(80, 8u * (uint32_t)s + 8u, C_BLACK); cv_oy = 0;
             hd_text(X, Y, one, C_WHITE, s);
             hd = ink_box();
-            CHECK((px.n > 0) == (hd.n > 0), "ink presence '%c' scale %d (pixel %d, hd %d)", ch, (int)s, px.n, hd.n);
+            CHECK((ch != ' ') == (hd.n > 0), "ink presence '%c' scale %d (%d)", ch, (int)s, hd.n);
             if (hd.n) {
                 CHECK(hd.x0 >= X - 1 && hd.x1 <= X + pixel_adv, "'%c' scale %d: columns %d..%d outside cell %d..%d (+-1)",
                       ch, (int)s, hd.x0 - X, hd.x1 - X, 0, (int)pixel_adv - 1);
@@ -148,7 +126,7 @@ static void test_metrics(void)
                         }
             }
         }
-        printf("scale %d: %d characters have HD glyphs, the rest use the pixel form; digit advance %d\n",
+        printf("scale %d: %d characters have HD glyphs, the rest draw a hollow box; digit advance %d\n",
                (int)s, hd_glyphs[s], (int)digit);
     }
     /* kerning: only letter and punctuation pairs, and a kerned pair's inks
@@ -209,8 +187,6 @@ static int32_t spec_scene(void)
             uint16_t c = C_WHITE;
             if (s == 2 && (i & 1)) continue;                  /* half the lines at 2x keeps the sheet short */
             if (i % 4 == 3) c = hues[(i / 4) % 5];
-            br_widget_text_scaled(6, y, t, c, s);
-            y += 8 * s + 2;
             hd_text(6, y, t, c, s);
             y += 8 * s + 4 + (s == 3 ? 2 : 0);
         }
@@ -221,9 +197,7 @@ static int32_t spec_scene(void)
             const uint16_t bg = k ? RGB(28, 28, 32) : hues[s - 1];
             const uint16_t fg = k ? hues[s] : C_BLACK;
             cv_rect(4, y, w, 9 * s + 2, bg);
-            br_widget_text_scaled(4 + 4 * s, y + 1 + s / 2, t, fg, s);   /* left pixel, right HD */
-            cv_rect(4 + w + 6, y, w, 9 * s + 2, bg);
-            hd_text(4 + w + 6 + 4 * s, y + 1 + s / 2, t, fg, s);
+            hd_text(4 + 4 * s, y + 1 + s / 2, t, fg, s);
             y += 9 * s + 5;
         }
         y += 6;

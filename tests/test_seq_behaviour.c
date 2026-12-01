@@ -106,6 +106,9 @@ static const uint8_t W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 
 static const uint8_t B[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 static uint64_t total_frames;
 static uint32_t owed;
+static uint32_t ck_on, ck_n, ck_quiet = 200u, ck_stereo_mismatch;
+static uint64_t ck_at[32];
+static int32_t ck_peak[32];
 
 static void render_block(void)
 {
@@ -113,6 +116,14 @@ static void render_block(void)
     memset(out, 0, sizeof out);
     st_frame = total_frames;
     if (app_audio(out, BR_BLOCK) != FM1_AUDIO_RENDER_OK) { FAILF("render failed"); exit(1); }
+    if (ck_on) for (uint32_t i = 0; i < BR_BLOCK; ++i) {      /* sound onsets: nonzero after 200 silent frames */
+        int32_t v = out[2u * i] < 0 ? -out[2u * i] : out[2u * i];
+        if (!v) { ++ck_quiet; continue; }
+        if (ck_quiet >= 200u && ck_n < 32u) { ck_at[ck_n] = total_frames + i; ck_peak[ck_n++] = 0; }
+        ck_quiet = 0u;
+        if (ck_n && v > ck_peak[ck_n - 1u]) ck_peak[ck_n - 1u] = v;
+        if (out[2u * i] != out[2u * i + 1u]) ck_stereo_mismatch = 1u;
+    }
     total_frames += BR_BLOCK;
 }
 static void render_frames(uint64_t frames) { uint64_t end = total_frames + frames; while (total_frames < end) render_block(); }
@@ -147,14 +158,22 @@ static void fresh(void)
     run_ms(5);
     st_n = 0; st_overflow = 0;
 }
+#if BR_PRODUCT_SMK37
+static void select_track(uint32_t part) { int32_t d = (int32_t)part - (int32_t)br_ui.part; if (d) { br_smk_track_turn(d); run_ms(2); } }   /* the arrows */
+#else
 static void select_track(uint32_t part) { int32_t d = (int32_t)part - (int32_t)br_ui.part; if (d) turn(ENC_ALGORITHM, d); }
+#endif
 static void open_seq_grid(void)
 {
     if (br_ui.page != BR_PAGE_SEQ || br_ui.screen[BR_PAGE_SEQ]) tap_btn(BTN_SEQ);
     if (br_ui.screen[BR_PAGE_SEQ]) tap_btn(BTN_SEQ);
 }
 /* Kit lanes are picked with the SELECT dial on the grid (black keys are inert there). */
+#if BR_PRODUCT_SMK37
+static void select_lane(uint32_t lane) { br_gate_select_lane(lane); run_ms(2); }   /* (the black keys, which t_smk_lane_keys tests) */
+#else
 static void select_lane(uint32_t lane) { turn(ENC_SELECT, (int32_t)lane - (int32_t)br_ui.lane); }
+#endif
 static uint32_t on(uint32_t p, uint32_t s, uint32_t lane)
 { return p == BR_DRUM_PART ? (BR_STEP_HIT(br_part[p].step[s]) >> lane) & 1u : !!(br_part[p].step[s] & BR_STEP_ON); }
 static uint32_t count_on(uint32_t p, uint32_t lane)
@@ -293,7 +312,8 @@ static void t_toggle(void)
     CHECK(count_on(0, 0) == 0u && br_ui.seq_default[0][0].note == before && br_ui.note[0] == before_note && !sounded,
           "tonal grid, nothing held: black keys set no step, leave the insertion pitch (%u) and sound nothing", before);
 #endif
-    /* A10: once a held step is an edit, another white key sets its pitch and sounds it; a black key does nothing. */
+    /* A10: once a held step is an edit, another white key sets its pitch and sounds it; on the FM-1 a black key then
+     * adds its sharp to the step's chord (below the white: it becomes the step note) and sounds it too. */
     tap_key(W[3]);
     key_down(W[3]); run_ms(400);
     uint32_t heard = 0;
@@ -301,7 +321,12 @@ static void t_toggle(void)
     tap_key(W[5]); uint32_t white = br_step_note_get(0, 3, 0);
     tap_key(B[0]); uint32_t black = br_step_note_get(0, 3, 0);
     for (uint32_t i = n0; i < st_n; ++i)
-        if (st_log[i].kind == E_VOICE && st_log[i].part == 0) heard |= st_log[i].a == 53u + W[5] ? 1u : 2u;
+        if (st_log[i].kind == E_VOICE && st_log[i].part == 0)
+            heard |= st_log[i].a == 53u + W[5] ? 1u : st_log[i].a == 53u + B[0] ? 4u : 2u;
+#if !SMK
+    uint8_t chord[BR_STEP_CHORD_NOTES];
+    uint32_t chord_n = br_step_chord_notes(0u, 3u, chord);
+#endif
     key_up(W[3]); run_ms(20);
 #if SMK
     /* SMK-37: keys behind a held step do nothing (the held-step lock swallows them): no pitch, no sound. */
@@ -311,11 +336,12 @@ static void t_toggle(void)
           "SMK-37 tonal: hold step 4, tap another pad and a keybed key: the step keeps its pitch (%u, %u), "
           "nothing sounds, no other step changes and release ends the edit", white, black);
 #else
-    CHECK(white == 53u + W[5] && black == white && heard == 1u && on(0, 3, 0) && count_on(0, 0) == 1u &&
+    CHECK(white == 53u + W[5] && black == 53u + B[0] && chord_n == 2u && chord[0] == black && chord[1] == white &&
+          heard == 5u && on(0, 3, 0) && count_on(0, 0) == 1u &&
           !br_ui.step_edit_active && br_ui.step_press_key == BR_STEP_NO_PRESS && !STEP_PITCH_KEY &&
           br_ui.seq_default[0][0].note == before,
           "tonal: hold step 4, tap a white then a black key: the white sets and sounds the pitch (%u), the black "
-          "changes nothing (%u), no other step changes and release ends the edit", white, black);
+          "adds and sounds its sharp below it (%u), no other step changes and release ends the edit", white, black);
 #endif
     tap_key(W[3]);
 
@@ -423,7 +449,12 @@ static void t_hold_edit(void)
     turn(ENC_KNOB3, 1);
     uint32_t created = on(0, 10, 0) && br_ui.step_edit_active;
     key_up(W[10]); run_ms(20);
+#if SMK
+    /* SMK-37 (Elektron-style): a held empty pad is placed on press, so it is live while held. */
+    CHECK(mid && created && on(0, 10, 0), "SMK-37 empty step: placed on press, a knob turn edits it, the release keeps it");
+#else
     CHECK(!mid && created && on(0, 10, 0), "empty step: hold shows nothing; a knob turn creates and edits it");
+#endif
 
     /* Kit: edit lane 2 of step 1 while lanes 1 and 3 also have that step. */
     select_track(BR_DRUM_PART); open_seq_grid();
@@ -830,9 +861,15 @@ static void t_mid_edit(void)
     key_down(W[5]); run_ms(100); tap_btn(BTN_PLAY);
     uint32_t still_playing = br_playing; char msg[25]; memcpy(msg, br_ui.message, sizeof msg);
     key_up(W[5]); run_ms(20);
+#if SMK
+    CHECK(playing && !still_playing && on(0, 5, 0),
+          "SMK-37: with nothing copied, PLAY while a step is held stops the sequencer; the held pad's step, placed "
+          "on press, stays (message \"%s\")", msg);
+#else
     CHECK(playing && !still_playing && !on(0, 5, 0),
           "with nothing copied, PLAY while a step is held stops the sequencer and leaves the held empty step "
           "empty (message \"%s\")", msg);
+#endif
     /* With a valid clipboard PLAY still pastes and does not change transport. */
     key_down(W[2]); run_ms(100); tap_btn(BTN_REC); key_up(W[2]); run_ms(20);
     key_down(W[6]); run_ms(100); tap_btn(BTN_PLAY); key_up(W[6]); run_ms(20);
@@ -856,7 +893,11 @@ static void t_mid_edit(void)
     key_down(W[0]); run_ms(100);
     uint32_t editing = br_retrig_editing();
     turn(ENC_KNOB1, 2);
+#if BR_PRODUCT_SMK37
+    br_smk_track_turn(-1); run_ms(2);
+#else
     turn(ENC_ALGORITHM, -1);
+#endif
     uint32_t dropped = !br_retrig_editing() && br_ui.retrig_key == 0u;
     turn(ENC_KNOB1, 1);
     key_up(W[0]); run_ms(20);
@@ -888,17 +929,32 @@ static void t_two_steps(void)
         key_down(W[1]); run_ms(400); key_down(W[7]); run_ms(60); key_up(W[7]); run_ms(20); key_up(W[1]); run_ms(40);
         CHECK(on(p, 1, 0) && !on(p, 7, 0) && br_ui.step_press_key == BR_STEP_NO_PRESS,
               "%s: a second key after the 350 ms hold does not toggle its step", kit ? "kit" : "tonal");
-        /* Black keys behind a held step, before and after it becomes an edit, change nothing. */
+        /* Black keys behind a held step, before and after it becomes an edit, change nothing; on an FM-1 tonal
+         * step, after it becomes an edit they change only that step's chord. */
         snap_t a, b; snap(p, &a);
+        uint32_t held_before = br_part[p].step[1];
         uint32_t lane = br_ui.lane, def = br_ui.seq_default[p][kit ? lane : 0u].note, note = br_ui.note[p];
         key_down(W[1]); run_ms(60); tap_key(B[0]); tap_key(B[2]);
         uint32_t early = br_ui.step_edit_active;
         run_ms(300); tap_key(B[1]); tap_key(B[3]); key_up(W[1]); run_ms(40);
         snap(p, &b);
-        CHECK(!early && snap_diff(&a, &b, p, BR_STEPS, 4u) == 0u && br_ui.lane == lane &&
+#if SMK
+        uint32_t skip = BR_STEPS;
+#else
+        uint32_t skip = kit ? BR_STEPS : 1u;   /* FM-1 tonal: step 2 took the sharps as chord notes */
+        if (!kit) {
+            uint8_t cn[BR_STEP_CHORD_NOTES];
+            uint32_t k = br_step_chord_notes(p, 1u, cn);
+            CHECK(k == 2u && cn[0] == 53u + B[1] && cn[1] == 53u + B[3] && (br_part[p].step[1] & BR_STEP_ON) &&
+                  BR_STEP_VEL(br_part[p].step[1]) == BR_STEP_VEL(held_before),
+                  "tonal: black keys once the hold is an edit make the step's chord (%u notes)", k);
+        }
+#endif
+        (void)held_before;
+        CHECK(!early && snap_diff(&a, &b, p, skip, 4u) == 0u && br_ui.lane == lane &&
               br_ui.seq_default[p][kit ? lane : 0u].note == def && br_ui.note[p] == note && !STEP_PITCH_KEY &&
               br_ui.step_press_key == BR_STEP_NO_PRESS && !br_ui.step_edit_active,
-              "%s: black keys behind a held step (before and after the hold becomes an edit) change no step, "
+              "%s: black keys behind a held step (before and after the hold becomes an edit) change no other step, "
               "pitch, lane or insertion default", kit ? "kit" : "tonal");
     }
 }
@@ -1011,7 +1067,7 @@ static void t_record(void)
 }
 
 /* 15. MIDI clock start / stop / continue (device configuration only). */
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
 static uint32_t ck_half, ck_lead;
 static uint64_t ck_frame;
 static void ck_block(void)
@@ -1194,10 +1250,10 @@ static void t_save(void)
     world(&b); world_report(&a, &b, &cells, &fields);
     CHECK(saved && !cells && !fields, "SAVE then power cycle restores every step, lane, length, speed, swing, tempo, "
           "quantize and arp field (%u cells, %u fields differ; %s)", cells, fields, br_ui.message);
-    /* SAVE while playing is refused. */
+    /* SAVE while playing stops the transport and saves (owner, 28 Nov 2026). */
     tap_btn(BTN_PLAY); run_ms(50); host_store[0] = 0; tap_btn(BTN_SAVE); run_ms(100);
-    CHECK(host_store[0] == 0u && !strcmp(br_ui.message, "STOP BEFORE SAVE"), "SAVE while playing is refused: \"%s\"", br_ui.message);
-    tap_btn(BTN_PLAY);
+    run_ms(2000);
+    CHECK(!br_playing && host_store[0] != 0u, "SAVE while playing stops and saves: \"%s\"", br_ui.message);
     NOTE("not persisted: insertion defaults (KNOB values on the grid), cursor/bank, REC/ARP/HOLD state, fill");
 }
 
@@ -1243,7 +1299,7 @@ static void t_midi_out(void)
 }
 
 #ifdef SEQTEST_PATTERN_STUBS
-/* 20. Pattern slots on the FM-1 device-candidate build (BR_PATTERN_SONG_EXPERIMENT). */
+/* 20. Pattern slots on the FM-1 device-candidate build (BR_PATTERN_SONG). */
 static void t_patterns(void)
 {
     fresh(); select_track(0); open_seq_grid();
@@ -1314,13 +1370,152 @@ static void t_shift_notes(void)
           br_seq_kit_micro[0][3] == -4 && br_recording == recording,
           "kit lanes and their retrigger and timing metadata wrap together");
 }
+static void t_clear_track(void)
+{
+    fresh(); select_track(0); open_seq_grid(); clear_all_steps();
+    br_part[0].length = 8u;
+    br_part[0].step[0] = BR_NOTE_STEP(60, 91);
+    br_part[0].step[7] = BR_NOTE_STEP(72, 84);
+    br_part[0].step[40] = BR_NOTE_STEP(80, 90);          /* hidden, past the length */
+    br_seq_synth_micro[0][7] = -3; br_seq_synth_condition[0][7] = BR_STEP_COND_FILL; br_seq_synth_length[0][7] = 23;
+    br_part[1].step[0] = BR_NOTE_STEP(55, 88);
+    br_part[BR_DRUM_PART].step[3] = 9u;
+    uint32_t recording = br_recording, any = 0u, s;
+    /* REC alone, and SEQ + REC where the SEQ press is the one that opened the grid, clear nothing. */
+    tap_btn(BTN_HOME);
+    btn_down(BTN_SEQ); run_ms(10); btn_down(BTN_REC); run_ms(10); btn_up(BTN_REC); btn_up(BTN_SEQ); run_ms(30);
+    CHECK(BR_STEP_NOTE(br_part[0].step[0]) == 60 && BR_STEP_NOTE(br_part[0].step[7]) == 72,
+          "SEQ + REC from another page opens the grid and clears nothing");
+    if (br_recording != recording) { tap_btn(BTN_REC); }
+    open_seq_grid(); recording = br_recording;
+    btn_down(BTN_SEQ); run_ms(10); btn_down(BTN_REC); run_ms(10); btn_up(BTN_REC); btn_up(BTN_SEQ); run_ms(30);
+    for (s = 0u; s < BR_STEPS; ++s) any |= br_part[0].step[s];
+    CHECK(!any && br_seq_synth_micro[0][7] == 0 && br_seq_synth_condition[0][7] == BR_STEP_COND_ALWAYS &&
+          br_part[0].length == 8u, "SEQ held on the grid + REC clears every step of the track and keeps its length");
+    CHECK(BR_STEP_NOTE(br_part[1].step[0]) == 55 && br_part[BR_DRUM_PART].step[3] == 9u,
+          "the other tracks are untouched");
+    CHECK(br_recording == recording && br_ui.page == BR_PAGE_SEQ && !br_ui.screen[BR_PAGE_SEQ],
+          "recording does not change and the grid stays open");
+    select_track(BR_DRUM_PART); open_seq_grid();
+    br_part[BR_DRUM_PART].step[0] = 15u; br_seq_kit_retrig[3][3] = 17u; br_seq_kit_micro[3][3] = -4;
+    btn_down(BTN_SEQ); run_ms(10); btn_down(BTN_REC); run_ms(10); btn_up(BTN_REC); btn_up(BTN_SEQ); run_ms(30);
+    for (any = 0u, s = 0u; s < BR_STEPS; ++s) any |= br_part[BR_DRUM_PART].step[s];
+    CHECK(!any && br_seq_kit_micro[3][3] == 0 && BR_STEP_NOTE(br_part[1].step[0]) == 55,
+          "the kit clears all four lanes");
+}
+static void click_toggle(void)
+{
+    btn_down(BTN_GLO); run_ms(10); btn_down(BTN_PLAY); run_ms(1); btn_up(BTN_PLAY); run_ms(5); btn_up(BTN_GLO); run_ms(40);
+}
+static void click_capture(void) { ck_on = 1u; ck_n = 0u; ck_quiet = 200u; ck_stereo_mismatch = 0u; }
+static void t_click(void)
+{
+    const uint64_t Q = FS * 60u / 120u;                  /* a quarter at 120 BPM */
+    uint32_t page, screen, i, ok;
+    fresh(); clear_all_steps(); select_track(0); tap_btn(BTN_HOME);
+    click_capture(); tap_btn(BTN_PLAY);
+    CHECK(br_playing && !br_count_in, "click off: PLAY starts at once");
+    run_ms(1200); tap_btn(BTN_PLAY);
+    CHECK(!br_playing && ck_n == 0u, "click off: nothing is added to the output");
+    page = br_ui.page; screen = br_ui.screen[br_ui.page];
+    click_toggle();
+    CHECK(br_click_on && !br_playing && !br_count_in && br_ui.page == page && br_ui.screen[page] == screen,
+          "GLO held + PLAY switches the click on; transport and page do not change");
+    click_capture(); btn_down(BTN_PLAY); run_ms(1); btn_up(BTN_PLAY);
+    CHECK(br_count_in && !br_playing, "click on: PLAY starts the count-in, not the sequence");
+    run_ms(1900);
+    CHECK(br_count_in && !br_playing && ck_n == 4u, "four clicks sound before the sequence starts (%u heard)", ck_n);
+    run_ms(2300);
+    CHECK(br_playing && !br_count_in && ck_n >= 8u, "after one bar the sequence plays and the click continues (%u heard)", ck_n);
+    for (ok = 1u, i = 1u; i < 8u && i < ck_n; ++i) if (ck_at[i] - ck_at[i - 1u] != Q) ok = 0u;
+    CHECK(ok && ck_n >= 8u, "every click is exactly one quarter after the last, across the start (%llu, %llu, %llu, %llu, %llu)",
+          (unsigned long long)ck_at[0], (unsigned long long)(ck_at[1] - ck_at[0]), (unsigned long long)(ck_at[3] - ck_at[2]),
+          (unsigned long long)(ck_at[4] - ck_at[3]), (unsigned long long)(ck_at[5] - ck_at[4]));
+    CHECK(ck_n >= 8u && ck_peak[0] > ck_peak[1] && ck_peak[4] > ck_peak[5] && ck_peak[1] == ck_peak[2] &&
+          ck_peak[0] > 11000 && ck_peak[0] < 15000 && ck_peak[1] > 6500 && ck_peak[1] < 9500 && !ck_stereo_mismatch,
+          "the first click of each bar is the louder one, both channels alike (%d, %d)", ck_peak[0], ck_peak[1]);
+    tap_btn(BTN_PLAY); ck_on = 0u; run_ms(100);
+    CHECK(!br_playing && !br_count_in, "PLAY stops the sequence");
+    /* The sequence starts exactly one bar after the first click. */
+    fresh(); clear_all_steps(); select_track(0); tap_btn(BTN_HOME);
+    br_part[0].step[0] = BR_NOTE_STEP(60, 100);
+    click_toggle(); click_capture(); st_n = 0;
+    btn_down(BTN_PLAY); run_ms(1); btn_up(BTN_PLAY); run_ms(2400);
+    {
+        uint64_t first = 0; uint32_t found = 0u;
+        for (i = 0u; i < st_n && !found; ++i) if (st_log[i].kind == E_SYN && st_log[i].part == 0u) { first = st_log[i].t; found = 1u; }
+        CHECK(found && ck_n >= 4u && first == ck_at[0] + 4u * Q && first % BR_BLOCK == 0u,
+              "step 1 sounds exactly one bar after the first click (click %llu, step %llu)",
+              (unsigned long long)ck_at[0], (unsigned long long)first);
+    }
+    tap_btn(BTN_PLAY); ck_on = 0u;
+    /* PLAY during the count-in cancels it. */
+    btn_down(BTN_PLAY); run_ms(1); btn_up(BTN_PLAY); run_ms(600);
+    CHECK(br_count_in && !br_playing, "a new count-in runs");
+    tap_btn(BTN_PLAY); run_ms(3000);
+    CHECK(!br_count_in && !br_playing, "PLAY during the count-in cancels it; the sequence never starts");
+    click_toggle();
+    CHECK(!br_click_on, "GLO held + PLAY switches the click off");
+    tap_btn(BTN_PLAY);
+    CHECK(br_playing, "click off again: PLAY starts at once");
+    tap_btn(BTN_PLAY);
+}
+/* Where the MIDI note now held on `channel` went: destination bits 0-2 the synth tracks, 3-6 the kit lanes. */
+static uint32_t mpe_held_targets(uint32_t channel, uint32_t note)
+{
+    br_midi_route_note_t *e = br_midi_route_find(&br_midi_routes, (uint8_t)channel, (uint8_t)note);
+    return e ? e->targets : 0u;
+}
+static void t_mpe(void)
+{
+    uint32_t held, timbre;
+    fresh(); clear_all_steps(); select_track(0); tap_btn(BTN_HOME);
+    /* MPE off: pitch bend on a track's own channel bends that track, +-2 semitones. */
+    br_midi(0xE0u, 0x7Fu, 0x7Fu); br_midi(0xE1u, 0u, 0u);
+    CHECK(br_midi_bend_q7[0] == 255 && br_midi_bend_q7[1] == -256 && br_midi_bend_q7[2] == 0,
+          "MPE off: channel pitch bend bends its own track by up to two semitones");
+    br_midi(0xD1u, 90u, 0u); br_midi(0xE4u, 0x7Fu, 0x7Fu);
+    CHECK(br_mpe_pressure[2] == 0u && br_mpe_bend_q7[5] == 0, "MPE off: pressure and a drum channel's bend do nothing");
+    br_midi(0x94u, 60u, 100u); held = mpe_held_targets(5u, 60u); run_ms(20); br_midi(0x84u, 60u, 0u); run_ms(20);
+    CHECK(held == 1u << 4, "MPE off: channel 5 plays its kit lane (targets %#x)", held);
+    /* The MPE control: the fourth knob of the track channel screen. */
+    br_ui.page = BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX] = 7u; br_ui.redraw = 1u; run_ms(20);
+    turn(ENC_KNOB4, 2);
+    CHECK(br_mpe_part == 2u && br_midi_bend_q7[0] == 0 && br_midi_bend_q7[1] == 0,
+          "the MPE knob picks track 2 and puts every bend back to rest");
+    br_midi(0x94u, 60u, 100u); held = mpe_held_targets(5u, 60u); run_ms(20);
+    CHECK(held == 1u << 1 && br_env[1].stage != BR_ENV_OFF, "MPE on: a note on channel 5 plays track 2 and nothing else (targets %#x)", held);
+    br_midi(0x84u, 60u, 0u); run_ms(20);
+    CHECK(!mpe_held_targets(5u, 60u), "its note off releases it");
+    br_midi(0xE4u, 0x7Fu, 0x7Fu);
+    CHECK(br_mpe_bend_q7[5] == 6143 && br_midi_bend_q7[0] == 0 && br_midi_bend_q7[1] == 0 && br_midi_bend_q7[2] == 0,
+          "bend on channel 5 is that channel's alone, up to 48 semitones");
+    br_midi(0xE0u, 0u, 0u);
+    CHECK(br_midi_bend_q7[1] == -256 && br_midi_bend_q7[0] == 0 && br_mpe_bend_q7[1] == 0,
+          "bend on channel 1 bends the whole zone track by up to two semitones");
+    timbre = br_part[1].sound.timbre;
+    br_midi(0xD4u, 90u, 0u); br_midi(0xB4u, 74u, 100u);
+    CHECK(br_mpe_pressure[5] == 90u && br_mpe_slide[5] == 100u && br_part[1].sound.timbre == timbre,
+          "pressure and CC 74 on channel 5 are kept per channel; the TIMBRE knob does not move");
+    br_midi(0xB0u, 74u, 33u);
+    CHECK(br_part[1].sound.timbre == 33u && br_mpe_slide[1] == BR_MPE_SLIDE_CENTER,
+          "CC 74 on channel 1 still sets the zone track's TIMBRE");
+    turn(ENC_KNOB4, -2);
+    CHECK(br_mpe_part == 0u && br_mpe_bend_q7[5] == 0 && br_mpe_pressure[5] == 0u &&
+          br_mpe_slide[5] == BR_MPE_SLIDE_CENTER && br_midi_bend_q7[1] == 0,
+          "MPE off again: every channel's bend, pressure and slide are at rest");
+    br_midi(0x94u, 60u, 100u); held = mpe_held_targets(5u, 60u); run_ms(20); br_midi(0x84u, 60u, 0u); run_ms(20);
+    CHECK(held == 1u << 4, "MPE off again: channel 5 plays its kit lane (targets %#x)", held);
+}
 static const test_t tests[] = {
-    {"shift_notes", t_shift_notes},
+    {"mpe", t_mpe},
+    {"click", t_click},
+    {"clear_track", t_clear_track}, {"shift_notes", t_shift_notes},
     {"toggle", t_toggle}, {"hold_edit", t_hold_edit}, {"lengths", t_lengths}, {"stop_start", t_stop_start},
     {"ties", t_ties_lengths}, {"conditions", t_conditions}, {"retrig", t_retrig}, {"swing", t_swing},
     {"tempo", t_tempo}, {"mid_edit", t_mid_edit}, {"two_steps", t_two_steps}, {"edit_playing", t_edit_playing},
     {"record", t_record},
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
     {"midi_clock", t_midi_clock},
 #endif
     {"save", t_save}, {"cold_flam", t_cold_flam}, {"hints", t_hints}, {"midi_out", t_midi_out},
@@ -1333,7 +1528,7 @@ int main(int argc, char **argv)
 {
     if (!host_init_resources()) { puts("FAIL resources"); return 1; }
     printf("config: BR_BLOCK %u, FS %u, MIDI clock experiment %d, sanitizer %d\n", BR_BLOCK, FS,
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
            1,
 #else
            0,

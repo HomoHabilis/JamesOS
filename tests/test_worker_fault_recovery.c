@@ -16,7 +16,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#define FM1_PATTERN_TARGET_EXPERIMENT 1
+#define FM1_PATTERN_TARGET 1
 #define FM1_FAULT_C1_TIMEOUT_SIDECAR 0
 #include "fm1_cpu1_worker.h"
 #include "fm1_cpu1_worker_ownership.h"

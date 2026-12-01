@@ -91,12 +91,38 @@ static void sweep(uint32_t encoder, uint32_t *chart_draws, uint64_t *bytes, uint
 int main(int argc, char **argv)
 {
     char want[25];
+#if !BR_PRODUCT_SMK37
     uint32_t t0;
+#endif
     (void)argc; (void)argv;
     host_init_resources();
     br_app_init(); host_after_intro(); br_intro_until = 0; fm1_ms = 5000u; br_ui.redraw = 1u;
     run_ms(500);
 
+#if BR_PRODUCT_SMK37
+    /* SMK-37: the mod wheel on FILTER is the way to the master filter: no message while it moves, one cue 0.8 s
+     * after the last move, showing the setting the audio plays (the wheel applied); the stored filter stays. */
+    scene(BR_PAGE_HOME, 0, 0);
+    br_master.fx.filter = 100u; br_smk_wheel_target = SMK_WHEEL_FILTER; br_smk_wheel_amount = 0u;
+    msg_posts = 0;
+    for (uint32_t i = 0; i < SWEEP_DETENTS; ++i) { br_smk_wheel_move(0u, (i + 1u) * 10u); run_ms(SWEEP_GAP); }
+    HD_CHECK(!msg_posts, "wheel: %u messages during the sweep (want none)", msg_posts);
+    HD_CHECK(br_ui.filter_cue, "wheel: the cue is pending after the sweep");
+    {
+        uint32_t applied = smk_wheel_filter(100u, br_smk_wheel_amount);
+        run_ms(br_ui.filter_cue_at - 1u - fm1_ms);
+        HD_CHECK(!br_ui.message[0] && !msg_posts, "wheel: no cue before 0.8 s");
+        run_ms(2);
+        expect_text(want, applied);
+        HD_CHECK(msg_posts == 1u && !strcmp(br_ui.message, want), "wheel: one cue '%s', want '%s' (%u posts)", br_ui.message, want, msg_posts);
+        HD_CHECK(br_master.fx.filter == 100u, "wheel: the stored filter is still %u", br_master.fx.filter);
+        run_ms(3000);
+        HD_CHECK(msg_posts == 1u, "wheel: no second cue (%u)", msg_posts);
+    }
+    br_smk_wheel_move(0u, 0u); br_smk_wheel_amount = 0u; br_ui.filter_cue = 0u;
+#endif
+#if !BR_PRODUCT_SMK37
+    /* (SMK-37: no SELECT knob, so no default-turn cue on HOME and no GLO + SELECT snap: the mod wheel takes the filter later.) */
     /* ---- the cue on HOME ---- */
     scene(BR_PAGE_HOME, 0, 0);
     {
@@ -151,7 +177,7 @@ int main(int argc, char **argv)
     run_ms(2000);
     HD_CHECK(!msg_posts, "idle: no cue");
 
-    /* undo bookkeeping is as before: one entry per sweep, the edit key and time are set */
+    /* edit focus and time remain available for the filter cue and screen reader */
     scene(BR_PAGE_HOME, 0, 0);
     host_encoder[0] += 1; run_ms(5);
     HD_CHECK(br_ui.edit_key == 4096u + br_ui.part && fm1_ms - br_ui.edit_time < 10u, "edit key and time are kept");
@@ -170,11 +196,14 @@ int main(int argc, char **argv)
         HD_CHECK(msg_posts == 1u && !strcmp(br_ui.message, want), "snap: one cue '%s', want '%s' (%u posts)", br_ui.message, want, msg_posts);
     }
     br_ui.glo_pending = 0u; br_ui.glo_snap = 0u; br_ui.glo_used = 0u;
+#endif
 
     /* ---- the chart: GLOBAL / FILTER, knob 1 and SELECT; the track filter page, knob 1 ---- */
     static const struct { const char *name; uint32_t page, screen, encoder; } pages[] = {
         {"GLOBAL / FILTER, knob 1", BR_PAGE_MIX, 1u, 2u},
+#if !BR_PRODUCT_SMK37
         {"GLOBAL / FILTER, SELECT", BR_PAGE_MIX, 1u, 0u},
+#endif
         {"track filter, knob 1", BR_PAGE_HOME, 1u, 2u},
     };
     for (uint32_t i = 0; i < sizeof pages / sizeof pages[0]; ++i) {

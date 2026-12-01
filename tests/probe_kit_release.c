@@ -105,11 +105,11 @@ static void report(const char *name, const int32_t *with, const int32_t *held, u
 
 int main(void)
 {
-    static const uint32_t kits[] = { BR_KIT_PLAITS, BR_KIT_BRAIDS };
+    static const uint32_t kits[] = { BR_KIT_PLAITS };
     const unsigned frames = MAXB * BR_BLOCK;
     env_numbers();
     printf("\nLIVE NOTES (a key tapped): level error of the ringing voice from the part envelope (with it vs held open), 50 ms windows t after the hit\n");
-    for (unsigned ki = 0; ki < 2; ++ki)
+    for (unsigned ki = 0; ki < sizeof kits / sizeof kits[0]; ++ki)
         for (unsigned dec = 0; dec < 2; ++dec) {
             uint32_t decay = dec ? 127u : 64u;
             printf("[%s kit, voice decay %u]\n", kit_name(kits[ki]), decay); table_header();
@@ -205,9 +205,8 @@ int main(void)
         static const struct { const char *name; uint32_t kit; int n; ev_t ev[3]; } cases[] = {
             { "plaits_kick_key_tapped_120ms", BR_KIT_PLAITS, 2, { {0, 1, 0}, {120u * 44100u / 1000u / BR_BLOCK, 0, 0} } },
             { "plaits_kick_then_hat_off_50ms", BR_KIT_PLAITS, 3, { {0, 1, 0}, {250u * 44100u / 1000u / BR_BLOCK, 1, 2}, {300u * 44100u / 1000u / BR_BLOCK, 0, 2} } },
-            { "braids_kick_then_hat_off_50ms", BR_KIT_BRAIDS, 3, { {0, 1, 0}, {250u * 44100u / 1000u / BR_BLOCK, 1, 2}, {300u * 44100u / 1000u / BR_BLOCK, 0, 2} } },
         };
-        for (unsigned c = 0; c < 3; ++c)
+        for (unsigned c = 0; c < sizeof cases / sizeof cases[0]; ++c)
             for (int hold = 0; hold < 2; ++hold) {
                 char path[512]; render(cases[c].kit, 64u, 128u, 0, 0xFFFFFFFFu, cases[c].ev, (unsigned)cases[c].n, MAXB, hold, 0, g_out[0]);
                 snprintf(path, sizeof path, "%s/%s_%s.raw", getenv("KIT_RELEASE_OUT"), cases[c].name, hold ? "envelope_held_open" : "today");

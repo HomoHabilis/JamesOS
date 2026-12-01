@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #ifndef BR_AUDIO_FIXED8_SOLVER_RAM
-#define BR_AUDIO_FIXED8_SOLVER_RAM 1
+#define BR_AUDIO_FIXED8_SOLVER_RAM 0
 #endif
 #if BR_AUDIO_FIXED8_SOLVER_RAM != 0 && BR_AUDIO_FIXED8_SOLVER_RAM != 1
 #error "BR_AUDIO_FIXED8_SOLVER_RAM must be 0 or 1"
@@ -20,62 +20,12 @@
 #define BR_AUDIO_FIXED8_SOLVER_INLINE static
 #endif
 
-#ifndef BR_AUDIO_FIXED8_SEPARATE_SOLVER
-#define BR_AUDIO_FIXED8_SEPARATE_SOLVER 1
-#endif
 
-#ifndef BR_AUDIO_FIXED8_SOLVER_SHORTCUT
-#define BR_AUDIO_FIXED8_SOLVER_SHORTCUT 1
-#endif
-#ifndef BR_AUDIO_FIXED8_TABLE_SOLVER
-#define BR_AUDIO_FIXED8_TABLE_SOLVER 1
-#endif
-#ifndef BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH
-#define BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH 1
-#endif
 #ifndef BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
 #define BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST 0
 #endif
-#ifndef BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY
-#define BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY 1
-#endif
-#ifndef BR_AUDIO_FIXED8_HISTORY_KEY_HOIST
-#define BR_AUDIO_FIXED8_HISTORY_KEY_HOIST 1
-#endif
-#ifndef BR_AUDIO_FIXED8_PARETO_SEARCH
-#define BR_AUDIO_FIXED8_PARETO_SEARCH 1
-#endif
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH != 0 && BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH != 1
-#error "BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH must be 0 or 1"
-#endif
 #if BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST != 0 && BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST != 1
 #error "BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST must be 0 or 1"
-#endif
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY != 0 && BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY != 1
-#error "BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY must be 0 or 1"
-#endif
-#if BR_AUDIO_FIXED8_HISTORY_KEY_HOIST != 0 && BR_AUDIO_FIXED8_HISTORY_KEY_HOIST != 1
-#error "BR_AUDIO_FIXED8_HISTORY_KEY_HOIST must be 0 or 1"
-#endif
-#if BR_AUDIO_FIXED8_PARETO_SEARCH != 0 && BR_AUDIO_FIXED8_PARETO_SEARCH != 1
-#error "BR_AUDIO_FIXED8_PARETO_SEARCH must be 0 or 1"
-#endif
-#if BR_AUDIO_FIXED8_PARETO_SEARCH && \
-    (!BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH || \
-     !BR_AUDIO_FIXED8_TABLE_SOLVER || !BR_AUDIO_FIXED8_SOLVER_SHORTCUT)
-#error "BR_AUDIO_FIXED8_PARETO_SEARCH requires the bounded table/shortcut solver"
-#endif
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST && !BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH
-#error "BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST requires the bounded fast path"
-#endif
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY && !BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH
-#error "BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY requires the bounded fast path"
-#endif
-#if BR_AUDIO_FIXED8_SOLVER_SHORTCUT != 0 && BR_AUDIO_FIXED8_SOLVER_SHORTCUT != 1
-#error "BR_AUDIO_FIXED8_SOLVER_SHORTCUT must be 0 or 1"
-#endif
-#if BR_AUDIO_FIXED8_TABLE_SOLVER != 0 && BR_AUDIO_FIXED8_TABLE_SOLVER != 1
-#error "BR_AUDIO_FIXED8_TABLE_SOLVER must be 0 or 1"
 #endif
 
 BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_add(uint32_t a, uint32_t b,
@@ -91,7 +41,7 @@ BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_add(uint32_t a, uint
  * all four lanes. Costs are per-job, per-core T4 estimates. Lanes run before
  * any merge; a subset of tracks can run before the merge to use time while
  * the other core finishes its lanes. */
-#if BR_AUDIO_FIXED8_SEPARATE_SOLVER && !defined(BR_AUDIO_FIXED8_SOLVER_IMPLEMENTATION)
+#if !defined(BR_AUDIO_FIXED8_SOLVER_IMPLEMENTATION)
 uint32_t br_audio_fixed8_plan_solve(
     const uint32_t independent_cost[7][2],
     const uint32_t finalizer_cost[2],
@@ -105,19 +55,10 @@ uint32_t br_audio_fixed8_plan_test_reference(
     uint8_t count_for_core[2], uint32_t *makespan_out);
 #endif
 #else
-#if BR_AUDIO_FIXED8_SEPARATE_SOLVER
 #define BR_AUDIO_FIXED8_LINKAGE
-#else
-#define BR_AUDIO_FIXED8_LINKAGE static
-#endif
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH
 #define BR_AUDIO_FIXED8_BASE_LINKAGE static
 #define BR_AUDIO_FIXED8_BASE_NAME br_audio_fixed8_plan_solve_checked
-#else
-#define BR_AUDIO_FIXED8_BASE_LINKAGE BR_AUDIO_FIXED8_LINKAGE
-#define BR_AUDIO_FIXED8_BASE_NAME br_audio_fixed8_plan_solve
-#endif
-#if !BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY || BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
+#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
 BR_AUDIO_FIXED8_BASE_LINKAGE uint32_t BR_AUDIO_FIXED8_BASE_NAME(
     const uint32_t independent_cost[7][2],
     const uint32_t finalizer_cost[2],
@@ -125,9 +66,7 @@ BR_AUDIO_FIXED8_BASE_LINKAGE uint32_t BR_AUDIO_FIXED8_BASE_NAME(
     uint8_t count_for_core[2], uint32_t *makespan_out)
 {
     uint32_t subset_cost[2][8] = {{0u}};
-#if BR_AUDIO_FIXED8_TABLE_SOLVER && BR_AUDIO_FIXED8_SOLVER_SHORTCUT
     uint32_t lane_subset_cost[16][2] = {{0u}};
-#endif
     uint32_t best = UINT32_MAX;
     uint32_t best_mask = 0u, best_finalizer_core = 0u, best_pre_mask = 0u;
     uint32_t mask, job, core, subset, found = 0u;
@@ -166,7 +105,6 @@ BR_AUDIO_FIXED8_BASE_LINKAGE uint32_t BR_AUDIO_FIXED8_BASE_NAME(
     /* Each bit selects the core-0 owner of one independent job. Enumerate all
      * 128 partitions, then reject any finalizer placement that leaves a core
      * with no assigned job. */
-#if BR_AUDIO_FIXED8_TABLE_SOLVER && BR_AUDIO_FIXED8_SOLVER_SHORTCUT
     /* Precompute each checked four-lane subset once. The 128 fixed owner
      * masks below can then load lane and track totals directly instead of
      * walking all seven jobs for every candidate. */
@@ -225,95 +163,7 @@ BR_AUDIO_FIXED8_BASE_LINKAGE uint32_t BR_AUDIO_FIXED8_BASE_NAME(
             }
         }
     }
-#else
-    for (mask = 0u; mask < (symmetric ? 64u : 128u); ++mask) {
-        uint32_t lane_load[2] = {0u, 0u};
-        uint32_t track_load[2] = {0u, 0u};
-        uint32_t track_mask[2] = {0u, 0u};
-        uint32_t independent_count[2] = {0u, 0u};
-        uint32_t valid = 1u;
-
-        for (job = 0u; job < 7u; ++job) {
-            const uint32_t owner = (mask & (1u << job)) ? 0u : 1u;
-            uint32_t *load = job < 4u ? &lane_load[owner] :
-                &track_load[owner];
-            if (!br_audio_fixed8_plan_add(*load,
-                    independent_cost[job][owner], load)) {
-                valid = 0u;
-                break;
-            }
-            ++independent_count[owner];
-            if (job >= 4u) track_mask[owner] |= 1u << (job - 4u);
-        }
-        if (!valid) continue;
-
-        for (core = 0u; core < 2u; ++core) {
-            const uint32_t other = core ^ 1u;
-            uint32_t remote_finish, lane_ready;
-            if (!independent_count[other]) continue;
-            if (!br_audio_fixed8_plan_add(lane_load[other],
-                    track_load[other], &remote_finish)) continue;
-            lane_ready = lane_load[0] > lane_load[1] ?
-                lane_load[0] : lane_load[1];
-#if BR_AUDIO_FIXED8_SOLVER_SHORTCUT
-            {
-                uint32_t owner_tracks, owner_start, owner_finish, makespan;
-                /* For pre-track cost P, the owner finishes at
-                 * max(lane_load[core] + P, lane_ready) + F + (T - P).
-                 * This decreases until the lanes are ready, then is constant;
-                 * assigning all owned tracks before the finalizer reaches that
-                 * minimum, max(lane_load + T, lane_ready) + F. If lane_load+T
-                 * overflows, no subset can be valid: below the readiness point
-                 * lane_ready + T - P is at least lane_load + T; above it the
-                 * owner finishes at lane_load + T + F. All costs are positive.
-                 */
-                if (!br_audio_fixed8_plan_add(lane_load[core],
-                        track_load[core], &owner_tracks)) continue;
-                owner_start = owner_tracks > lane_ready ?
-                    owner_tracks : lane_ready;
-                if (!br_audio_fixed8_plan_add(owner_start,
-                        finalizer_cost[core], &owner_finish)) continue;
-                makespan = owner_finish > remote_finish ?
-                    owner_finish : remote_finish;
-                if (makespan < best) {
-                    best = makespan;
-                    best_mask = mask;
-                    best_finalizer_core = core;
-                    found = 1u;
-                }
-            }
-#else
-            for (subset = 0u; subset < 8u; ++subset) {
-                uint32_t owner_start, owner_finish, remaining_tracks;
-                uint32_t makespan, pre_track_cost;
-                if (subset & ~track_mask[core]) continue;
-                pre_track_cost = subset_cost[core][subset];
-                if (pre_track_cost == UINT32_MAX ||
-                    pre_track_cost > track_load[core]) continue;
-                if (!br_audio_fixed8_plan_add(lane_load[core],
-                        pre_track_cost, &owner_start)) continue;
-                if (owner_start < lane_ready) owner_start = lane_ready;
-                if (!br_audio_fixed8_plan_add(owner_start,
-                        finalizer_cost[core], &owner_finish)) continue;
-                remaining_tracks = track_load[core] - pre_track_cost;
-                if (!br_audio_fixed8_plan_add(owner_finish, remaining_tracks,
-                                              &owner_finish)) continue;
-                makespan = owner_finish > remote_finish ?
-                    owner_finish : remote_finish;
-                if (makespan < best) {
-                    best = makespan;
-                    best_mask = mask;
-                    best_finalizer_core = core;
-                    best_pre_mask = subset;
-                    found = 1u;
-                }
-            }
-#endif
-        }
-    }
-#endif
     if (!found || best == UINT32_MAX) return 0u;
-#if BR_AUDIO_FIXED8_SOLVER_SHORTCUT
     {
         uint32_t lane_load[2] = {0u, 0u};
         uint32_t track_load[2] = {0u, 0u};
@@ -359,7 +209,6 @@ BR_AUDIO_FIXED8_BASE_LINKAGE uint32_t BR_AUDIO_FIXED8_BASE_NAME(
         }
         if (!found_pre_mask) return 0u;
     }
-#endif
 
     {
         uint8_t next[2] = {0u, 0u};
@@ -411,17 +260,9 @@ BR_AUDIO_FIXED8_BASE_LINKAGE uint32_t BR_AUDIO_FIXED8_BASE_NAME(
 #undef BR_AUDIO_FIXED8_BASE_NAME
 #undef BR_AUDIO_FIXED8_BASE_LINKAGE
 
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH
 #if BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
 static uint32_t br_audio_fixed8_plan_test_fast_calls;
 static uint32_t br_audio_fixed8_plan_test_fallback_calls;
-#if !BR_AUDIO_FIXED8_SEPARATE_SOLVER
-static void br_audio_fixed8_plan_test_reset_stats(void)
-{
-    br_audio_fixed8_plan_test_fast_calls = 0u;
-    br_audio_fixed8_plan_test_fallback_calls = 0u;
-}
-#endif
 #endif
 
 /* Checked additions inside each of the 252 candidate placements are
@@ -469,9 +310,7 @@ BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_solve_bounded_impl(
     uint8_t count_for_core[2], uint32_t *makespan_out)
 {
     uint32_t subset_cost[2][8];
-#if BR_AUDIO_FIXED8_TABLE_SOLVER && BR_AUDIO_FIXED8_SOLVER_SHORTCUT
     uint32_t lane_subset_cost[16][2];
-#endif
     uint32_t best = UINT32_MAX;
     uint32_t best_mask = 0u, best_finalizer_core = 0u, best_pre_mask = 0u;
     uint32_t mask, job, core, subset, found = 0u;
@@ -494,10 +333,8 @@ BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_solve_bounded_impl(
      * free of compiler-emitted memset calls when placed in audio RAM. */
     subset_cost[0][0] = 0u;
     subset_cost[1][0] = 0u;
-#if BR_AUDIO_FIXED8_TABLE_SOLVER && BR_AUDIO_FIXED8_SOLVER_SHORTCUT
     lane_subset_cost[0][0] = 0u;
     lane_subset_cost[0][1] = 0u;
-#endif
 
     /* Precompute all three-track subset costs once per core. */
     for (core = 0u; core < 2u; ++core) {
@@ -515,7 +352,6 @@ BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_solve_bounded_impl(
     /* Each bit selects the core-0 owner of one independent job. Enumerate all
      * 128 partitions, then reject any finalizer placement that leaves a core
      * with no assigned job. */
-#if BR_AUDIO_FIXED8_TABLE_SOLVER && BR_AUDIO_FIXED8_SOLVER_SHORTCUT
     /* Precompute each checked four-lane subset once. The 128 fixed owner
      * masks below can then load lane and track totals directly instead of
      * walking all seven jobs for every candidate. */
@@ -531,7 +367,6 @@ BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_solve_bounded_impl(
                 lane_subset_cost[subset][core] = UINT32_MAX;
         }
     }
-#if BR_AUDIO_FIXED8_PARETO_SEARCH
     {
         uint8_t frontier[8];
         uint32_t frontier0[8], frontier1[8];
@@ -648,140 +483,7 @@ BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_solve_bounded_impl(
             }
         }
     }
-#else
-    for (mask = 0u; mask < (symmetric ? 64u : 128u); ++mask) {
-        const uint32_t lane_owner_mask = mask & 0x0fu;
-        const uint32_t track_owner_mask = (mask >> 4) & 0x07u;
-        uint32_t lane_load[2], track_load[2];
-        uint32_t lane_ready;
-
-        lane_load[0] = lane_subset_cost[lane_owner_mask][0];
-        lane_load[1] = lane_subset_cost[(~lane_owner_mask) & 0x0fu][1];
-        track_load[0] = subset_cost[0][track_owner_mask];
-        track_load[1] = subset_cost[1][(~track_owner_mask) & 0x07u];
-        if (lane_load[0] == UINT32_MAX || lane_load[1] == UINT32_MAX ||
-            track_load[0] == UINT32_MAX || track_load[1] == UINT32_MAX)
-            continue;
-        lane_ready = lane_load[0] > lane_load[1] ?
-            lane_load[0] : lane_load[1];
-
-        for (core = 0u; core < 2u; ++core) {
-            const uint32_t other = core ^ 1u;
-            uint32_t remote_finish, owner_tracks, owner_start, owner_finish;
-            uint32_t makespan;
-
-            /* The non-finalizer core must own at least one independent job.
-             * These are exactly the two all-jobs-on-one-core masks. */
-            if ((other == 0u && mask == 0u) ||
-                (other == 1u && mask == 127u)) continue;
-            if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(lane_load[other],
-                    track_load[other], &remote_finish)) continue;
-            if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(lane_load[core],
-                    track_load[core], &owner_tracks)) continue;
-            owner_start = owner_tracks > lane_ready ?
-                owner_tracks : lane_ready;
-            if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(owner_start,
-                    finalizer_cost[core], &owner_finish)) continue;
-            makespan = owner_finish > remote_finish ?
-                owner_finish : remote_finish;
-            if (makespan < best) {
-                best = makespan;
-                best_mask = mask;
-                best_finalizer_core = core;
-                found = 1u;
-            }
-        }
-    }
-#endif /* BR_AUDIO_FIXED8_PARETO_SEARCH */
-#else
-    for (mask = 0u; mask < (symmetric ? 64u : 128u); ++mask) {
-        uint32_t lane_load[2] = {0u, 0u};
-        uint32_t track_load[2] = {0u, 0u};
-        uint32_t track_mask[2] = {0u, 0u};
-        uint32_t independent_count[2] = {0u, 0u};
-        uint32_t valid = 1u;
-
-        for (job = 0u; job < 7u; ++job) {
-            const uint32_t owner = (mask & (1u << job)) ? 0u : 1u;
-            uint32_t *load = job < 4u ? &lane_load[owner] :
-                &track_load[owner];
-            if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(*load,
-                    independent_cost[job][owner], load)) {
-                valid = 0u;
-                break;
-            }
-            ++independent_count[owner];
-            if (job >= 4u) track_mask[owner] |= 1u << (job - 4u);
-        }
-        if (!valid) continue;
-
-        for (core = 0u; core < 2u; ++core) {
-            const uint32_t other = core ^ 1u;
-            uint32_t remote_finish, lane_ready;
-            if (!independent_count[other]) continue;
-            if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(lane_load[other],
-                    track_load[other], &remote_finish)) continue;
-            lane_ready = lane_load[0] > lane_load[1] ?
-                lane_load[0] : lane_load[1];
-#if BR_AUDIO_FIXED8_SOLVER_SHORTCUT
-            {
-                uint32_t owner_tracks, owner_start, owner_finish, makespan;
-                /* For pre-track cost P, the owner finishes at
-                 * max(lane_load[core] + P, lane_ready) + F + (T - P).
-                 * This decreases until the lanes are ready, then is constant;
-                 * assigning all owned tracks before the finalizer reaches that
-                 * minimum, max(lane_load + T, lane_ready) + F. If lane_load+T
-                 * overflows, no subset can be valid: below the readiness point
-                 * lane_ready + T - P is at least lane_load + T; above it the
-                 * owner finishes at lane_load + T + F. All costs are positive.
-                 */
-                if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(lane_load[core],
-                        track_load[core], &owner_tracks)) continue;
-                owner_start = owner_tracks > lane_ready ?
-                    owner_tracks : lane_ready;
-                if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(owner_start,
-                        finalizer_cost[core], &owner_finish)) continue;
-                makespan = owner_finish > remote_finish ?
-                    owner_finish : remote_finish;
-                if (makespan < best) {
-                    best = makespan;
-                    best_mask = mask;
-                    best_finalizer_core = core;
-                    found = 1u;
-                }
-            }
-#else
-            for (subset = 0u; subset < 8u; ++subset) {
-                uint32_t owner_start, owner_finish, remaining_tracks;
-                uint32_t makespan, pre_track_cost;
-                if (subset & ~track_mask[core]) continue;
-                pre_track_cost = subset_cost[core][subset];
-                if (pre_track_cost == UINT32_MAX ||
-                    pre_track_cost > track_load[core]) continue;
-                if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(lane_load[core],
-                        pre_track_cost, &owner_start)) continue;
-                if (owner_start < lane_ready) owner_start = lane_ready;
-                if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(owner_start,
-                        finalizer_cost[core], &owner_finish)) continue;
-                remaining_tracks = track_load[core] - pre_track_cost;
-                if (!BR_AUDIO_FIXED8_ADD_UNCHECKED(owner_finish, remaining_tracks,
-                                              &owner_finish)) continue;
-                makespan = owner_finish > remote_finish ?
-                    owner_finish : remote_finish;
-                if (makespan < best) {
-                    best = makespan;
-                    best_mask = mask;
-                    best_finalizer_core = core;
-                    best_pre_mask = subset;
-                    found = 1u;
-                }
-            }
-#endif
-        }
-    }
-#endif
     if (!found || best == UINT32_MAX) return 0u;
-#if BR_AUDIO_FIXED8_SOLVER_SHORTCUT
     {
         uint32_t lane_load[2] = {0u, 0u};
         uint32_t track_load[2] = {0u, 0u};
@@ -827,7 +529,6 @@ BR_AUDIO_FIXED8_SOLVER_INLINE uint32_t br_audio_fixed8_plan_solve_bounded_impl(
         }
         if (!found_pre_mask) return 0u;
     }
-#endif
 
     {
         uint8_t next[2] = {0u, 0u};
@@ -885,7 +586,7 @@ BR_AUDIO_FIXED8_LINKAGE BR_AUDIO_FIXED8_SOLVER_CODE_ATTR uint32_t br_audio_fixed
 {
     if (!independent_cost || !finalizer_cost || !core_for_job ||
         !order_for_job || !count_for_core || !makespan_out)
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY && !BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
+#if !BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
         return 0u;
 #else
         return br_audio_fixed8_plan_solve_checked(independent_cost,
@@ -904,15 +605,9 @@ BR_AUDIO_FIXED8_LINKAGE BR_AUDIO_FIXED8_SOLVER_CODE_ATTR uint32_t br_audio_fixed
 #if BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
     ++br_audio_fixed8_plan_test_fallback_calls;
 #endif
-#if BR_AUDIO_FIXED8_SOLVER_BOUNDED_ONLY
     /* Estimates outside the proven arithmetic domain simply decline to add a
      * fixed plan. The caller safely keeps the ordinary ready-queue schedule. */
     return 0u;
-#else
-    return br_audio_fixed8_plan_solve_checked(independent_cost,
-        finalizer_cost, core_for_job, order_for_job, count_for_core,
-        makespan_out);
-#endif
 }
 #if BR_AUDIO_FIXED8_SOLVER_BOUNDED_TEST
 BR_AUDIO_FIXED8_LINKAGE uint32_t br_audio_fixed8_plan_test_reference(
@@ -926,7 +621,6 @@ BR_AUDIO_FIXED8_LINKAGE uint32_t br_audio_fixed8_plan_test_reference(
         makespan_out);
 }
 #endif
-#endif /* BR_AUDIO_FIXED8_SOLVER_BOUNDED_FASTPATH */
 
 #undef BR_AUDIO_FIXED8_LINKAGE
 #undef BR_AUDIO_FIXED8_SOLVER_CODE_ATTR

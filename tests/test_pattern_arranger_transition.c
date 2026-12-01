@@ -7,13 +7,13 @@
 #define BR_PATTERN_TRANSITION_TEST 1
 #define BR_PATTERN_TEST_IRQ_TRACK 1
 #define DINGHY_DEVICE_SAVE_TEST 1
-#define BR_PATTERN_SONG_EXPERIMENT 1
+#define BR_PATTERN_SONG 1
 #define BR_PATTERN_OWNER_HOST 1
-#define BR_PATTERN_BANK_EXPERIMENT 1
+#define BR_PATTERN_BANK 1
 #define BR_PATTERN_SNAPSHOT_MONOLITHIC_TEST 1
-#define FM1_PATTERN_TICK_CLAIM_PROTOTYPE 1
-#define BR_MIDI_CLOCK_EXPERIMENT 1
-#define FM1_PATTERN_AUDIO_IRQ_PROTOTYPE 1
+#define FM1_PATTERN_TICK_CLAIM 1
+#define BR_MIDI_CLOCK 1
+#define FM1_PATTERN_AUDIO_IRQ 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
 #undef main
@@ -151,7 +151,10 @@ static void fill_pattern(unsigned index)
 static void next_boundary(void)
 {
     unsigned guard = 0;
-    while (!br_pattern_host_due) { step(); assert(++guard < 100000u); }
+    unsigned bars = br_pattern_irq_bar_count();
+    /* Up to, not including, the block that holds the next bar line. */
+    while (!fm1_pattern_bar_internal(br_global_beat, br_metro_frames, br_tempo_quarter_frames(), BR_BLOCK)) { step(); assert(++guard < 100000u); }
+    (void)bars;
 }
 static void begin(void)
 {

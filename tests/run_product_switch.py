@@ -5,26 +5,26 @@
 product.h: FM-1 is the default; -DBR_PRODUCT selects SMK-37 Pro (by name or number); the data
 macros and capabilities of each product. Polyphony (BR_CAP_POLY) is a capability of both
 products (product.h: SMK-37 default on, FM-1 default off: tools/build.py turns it on for FM-1
-device candidates with -DBR_CAP_POLY=1); BR_POLY_SCHEDULER_EXPERIMENT follows
+device candidates with -DBR_CAP_POLY=1); BR_POLY_SCHEDULER follows
 it (either spelling selects it). BR_POLY_SUPPORT = BR_CAP_POLY || BR_PRODUCT_SMK37;
 BR_POLY_SIZE_CONSTRAINED (and a non-empty BR_POLY_COLD) only for FM-1 with polyphony. Still
 stopped: an unknown product, a hardware BR_CAP_* or BR_PRODUCT_FM1/SMK37 on the command line,
-BR_CAP_POLY not 0/1, BR_CAP_POLY and BR_POLY_SCHEDULER_EXPERIMENT disagreeing, and a
+BR_CAP_POLY not 0/1, BR_CAP_POLY and BR_POLY_SCHEDULER disagreeing, and a
 command-line BR_POLY_SUPPORT, BR_POLY_SIZE_CONSTRAINED or BR_POLY_COLD.
 
 build.py --print-config: each target resolves to its product define, identity, slot, layout and
 paths; the WP0 reference build commands predict the reference build-settings.json
 (tests/baselines/build-settings-*.json), with the later
 project transfer SHA-256 source added, on every key that does not depend on the build output
-(FM-1: with --no-polyphony, the build the reference was cut from);
+(FM-1: the reference was cut before polyphony, so its polyphony keys and the one unit polyphony
+compiles for size are allowed for);
 a wrong-prefix identity is refused. Interface: HD (-DBR_UI_HD=1, "ui_hd": true, plain output
 directories without an -hd suffix) is the only interface of both targets; --ui-hd resolves exactly as the default; the
 standard interface was removed, so --ui-standard is refused, as is --ui-hd with --ui-standard.
 Polyphony: FM-1 device candidates default to
 polyphony: -DBR_CAP_POLY=1, the size-constrained configuration (poly_size_os_sources), the plain
-output directory, "polyphony": true; --polyphony resolves exactly as the default; --target fm1
---no-polyphony is the pre-polyphony build (no BR_CAP_POLY define, no polyphony keys) in a distinct
--nopoly output directory; outside device candidates nothing changes. The cflags of every resolved
+output directory, "polyphony": true; --polyphony resolves exactly as the default; --no-polyphony
+(the build without polyphony, retired on 29 Nov 2026) is refused for both targets. The cflags of every resolved
 configuration, compiled against product.h, give the BR_CAP_POLY / BR_POLY_SIZE_CONSTRAINED that
 build.py reports.
 """
@@ -76,7 +76,8 @@ def expect_error(defines, message):
 FM1_VALUES = {'BR_PRODUCT_FM1': 1, 'BR_PRODUCT_SMK37': 0, 'BR_PRODUCT_PLAY_KEYS': '27u', 'BR_PRODUCT_APP_SLOT': '0x8DFBCu',
               'BR_PRODUCT_APP_WINDOW_END': '0x93000u', 'BR_PRODUCT_SETTINGS_MAGIC': '0x59474E44u', 'BR_CAP_PADS': 0,
               'BR_CAP_FADERS': 0, 'BR_CAP_WHEELS': 0, 'BR_CAP_VELOCITY': 0, 'BR_CAP_DIN_MIDI': 1,
-              'BR_CAP_SUPPLY396': 1, 'BR_CAP_POLY': 0, 'BR_POLY_SUPPORT': 0, 'BR_POLY_SIZE_CONSTRAINED': 0,
+              'BR_CAP_SUPPLY396': 1, 'BR_CAP_POLY': 1, 'BR_POLY_SCHEDULER': 1, 'BR_POLY_SUPPORT': 1,
+              'BR_POLY_SIZE_CONSTRAINED': 1,
               'sizeof BR_PRODUCT_NAME': 5, 'sizeof BR_PRODUCT_LOADER_IDENTITY': len('ota-FM-1_904') + 1}
 SMK_VALUES = {'BR_PRODUCT_FM1': 0, 'BR_PRODUCT_SMK37': 1, 'BR_PRODUCT_PLAY_KEYS': '37u', 'BR_PRODUCT_APP_SLOT': '0x97400u',
               'BR_PRODUCT_APP_WINDOW_END': '0x9D000u', 'BR_PRODUCT_SETTINGS_MAGIC': '0x4B534F4Au', 'BR_CAP_PADS': 1,
@@ -84,7 +85,7 @@ SMK_VALUES = {'BR_PRODUCT_FM1': 0, 'BR_PRODUCT_SMK37': 1, 'BR_PRODUCT_PLAY_KEYS'
               'BR_CAP_SUPPLY396': 1, 'BR_POLY_SUPPORT': 1, 'BR_POLY_SIZE_CONSTRAINED': 0,
               'sizeof BR_PRODUCT_NAME': 11, 'sizeof BR_PRODUCT_LOADER_IDENTITY': len('ota-SMK-37 Pro_9260001') + 1}
 # FM-1 with polyphony: the engine switch, the support code and the size-constrained mode
-FM1_POLY = {'BR_PRODUCT_FM1': 1, 'BR_CAP_POLY': 1, 'BR_POLY_SCHEDULER_EXPERIMENT': 1, 'BR_POLY_SUPPORT': 1,
+FM1_POLY = {'BR_PRODUCT_FM1': 1, 'BR_CAP_POLY': 1, 'BR_POLY_SCHEDULER': 1, 'BR_POLY_SUPPORT': 1,
             'BR_POLY_SIZE_CONSTRAINED': 1, 'BR_CAP_DIN_MIDI': 1, 'BR_CAP_PADS': 0}
 # BR_POLY_COLD is empty (stringises to "") except in the size-constrained configuration
 COLD_EMPTY = {'sizeof COLD_STR(BR_POLY_COLD)': 1}
@@ -93,33 +94,29 @@ COLD_PRELUDE = '#define COLD_STR_(...) #__VA_ARGS__\n#define COLD_STR(x) COLD_ST
 
 
 def header_checks():
-    expect_values([], dict(FM1_VALUES, **COLD_EMPTY), ['BR_POLY_SCHEDULER_EXPERIMENT'])
-    expect_values(['-DBR_PRODUCT=BR_PRODUCT_ID_FM1'], FM1_VALUES, ['BR_POLY_SCHEDULER_EXPERIMENT'])
+    # Polyphony is part of every build (the build without it was removed on 29 Nov 2026): product.h fixes
+    # BR_CAP_POLY, BR_POLY_SCHEDULER and BR_POLY_SUPPORT at 1; the FM-1 is the size-constrained product.
+    expect_values([], dict(FM1_VALUES, **COLD_SET))
+    expect_values(['-DBR_PRODUCT=BR_PRODUCT_ID_FM1'], FM1_VALUES)
     expect_values(['-DBR_PRODUCT=1'], {'BR_PRODUCT_FM1': 1})
-    expect_values(['-DBR_CAP_POLY=0'], {'BR_CAP_POLY': 0, 'BR_PRODUCT_FM1': 1, 'BR_POLY_SUPPORT': 0,
-                                        'BR_POLY_SIZE_CONSTRAINED': 0}, ['BR_POLY_SCHEDULER_EXPERIMENT'])
-    expect_values(['-DBR_POLY_SCHEDULER_EXPERIMENT=0'], {'BR_CAP_POLY': 0, 'BR_POLY_SUPPORT': 0})
-    # polyphony on FM-1 is allowed (default off), by either name, and is the size-constrained mode
+    # asking for polyphony, by either name, is accepted and changes nothing
     expect_values(['-DBR_CAP_POLY=1'], dict(FM1_POLY, **COLD_SET))
     expect_values(['-DBR_PRODUCT=BR_PRODUCT_ID_FM1', '-DBR_CAP_POLY=1'], FM1_POLY)
-    expect_values(['-DBR_POLY_SCHEDULER_EXPERIMENT=1'], FM1_POLY)        # old -D spelling
-    expect_values(['-DBR_CAP_POLY=1', '-DBR_POLY_SCHEDULER_EXPERIMENT=1'], FM1_POLY)
-    # SMK-37: polyphony on by default; BR_POLY_SUPPORT always 1; never size-constrained
-    expect_values([SMK], dict(SMK_VALUES, BR_CAP_POLY=1, BR_POLY_SCHEDULER_EXPERIMENT=1, **COLD_EMPTY))
+    expect_values(['-DBR_POLY_SCHEDULER=1'], FM1_POLY)        # old -D spelling
+    expect_values(['-DBR_CAP_POLY=1', '-DBR_POLY_SCHEDULER=1'], FM1_POLY)
+    # SMK-37: never size-constrained
+    expect_values([SMK], dict(SMK_VALUES, BR_CAP_POLY=1, BR_POLY_SCHEDULER=1, **COLD_EMPTY))
     expect_values(['-DBR_PRODUCT=2'], {'BR_PRODUCT_SMK37': 1, 'BR_CAP_POLY': 1})
-    expect_values([SMK, '-DBR_CAP_POLY=0'], dict(SMK_VALUES, BR_CAP_POLY=0, **COLD_EMPTY),
-                  ['BR_POLY_SCHEDULER_EXPERIMENT'])
-    expect_values([SMK, '-DBR_CAP_POLY=1'], {'BR_CAP_POLY': 1, 'BR_POLY_SCHEDULER_EXPERIMENT': 1,
+    expect_values([SMK, '-DBR_CAP_POLY=1'], {'BR_CAP_POLY': 1, 'BR_POLY_SCHEDULER': 1,
                                              'BR_POLY_SUPPORT': 1, 'BR_POLY_SIZE_CONSTRAINED': 0})
-    expect_values([SMK, '-DBR_POLY_SCHEDULER_EXPERIMENT=1'], {'BR_CAP_POLY': 1})   # old -D spelling
-    expect_values([SMK, '-DBR_POLY_SCHEDULER_EXPERIMENT=0'], {'BR_CAP_POLY': 0, 'BR_POLY_SUPPORT': 1})
-    # the remaining consistency errors, for both products
+    expect_values([SMK, '-DBR_POLY_SCHEDULER=1'], {'BR_CAP_POLY': 1})   # old -D spelling
+    # a build without polyphony is refused, for both products and by either name
     for prod in ([], [SMK]):
-        expect_error(prod + ['-DBR_CAP_POLY=0', '-DBR_POLY_SCHEDULER_EXPERIMENT=1'], 'disagree')
-        expect_error(prod + ['-DBR_CAP_POLY=1', '-DBR_POLY_SCHEDULER_EXPERIMENT=0'], 'disagree')
-        expect_error(prod + ['-DBR_CAP_POLY=2'], 'BR_CAP_POLY must be 0 or 1')
+        for off in (['-DBR_CAP_POLY=0'], ['-DBR_POLY_SCHEDULER=0'], ['-DBR_CAP_POLY=0', '-DBR_POLY_SCHEDULER=1'],
+                    ['-DBR_CAP_POLY=1', '-DBR_POLY_SCHEDULER=0'], ['-DBR_CAP_POLY=2']):
+            expect_error(prod + off, 'the build without polyphony was removed')
         for v in ('0', '1'):
-            expect_error(prod + [f'-DBR_POLY_SUPPORT={v}'], 'BR_POLY_SUPPORT follows from BR_CAP_POLY')
+            expect_error(prod + [f'-DBR_POLY_SUPPORT={v}'], 'BR_POLY_SUPPORT is fixed at 1')
             expect_error(prod + [f'-DBR_POLY_SIZE_CONSTRAINED={v}'], 'do not define them')
         expect_error(prod + ['-DBR_POLY_COLD='], 'do not define them')
     # unknown product
@@ -163,21 +160,16 @@ CAND = ('--pattern-device-candidate', '--app-opt', 'Oz')
 
 def poly_checks():
     """polyphony is a build option of both products (device candidates only)"""
-    def no_poly_define(c):
-        return not any(f.startswith('-DBR_CAP_POLY') for f in c['cflags'])
-
-    # outside device candidates FM-1 has no polyphony and no define, whatever the flag
-    for extra in ((),):
-        c, d = config('--target', 'fm1', *extra, '--no-polyphony'), config('--target', 'fm1', *extra)
+    # The instrument build is the default mode: a plain invocation resolves as with the old candidate options.
+    for extra in ((), ('--diagnostics', 'distribution')):
+        c, d = config('--target', 'fm1', *extra), config('--target', 'fm1', *CAND, *extra)
         if c and d:
-            check(c == d and not d['polyphony'] and no_poly_define(d),
-                  f'build.py --target fm1 {" ".join(extra + ("--no-polyphony",))} (no candidate) resolves exactly as the '
-                  'default: no polyphony, no BR_CAP_POLY define')
+            check(c == d, f'build.py --target fm1 {" ".join(extra)} resolves exactly as with '
+                  '--pattern-device-candidate --app-opt Oz')
     for ui in ((),):
         what = 'standard' if ui else 'HD'
         dirname = 'build/pattern-device-candidate'
         on, explicit = config('--target', 'fm1', *CAND, *ui), config('--target', 'fm1', '--polyphony', *CAND, *ui)
-        off = config('--target', 'fm1', '--no-polyphony', *CAND, *ui)
         if on:
             bs = on['build_settings']
             check(on['polyphony'] and '-DBR_CAP_POLY=1' in on['cflags'] and '-DBR_CAP_POLY=0' not in on['cflags'] and
@@ -188,32 +180,24 @@ def poly_checks():
             header_agrees(on, f'fm1 {what} candidate')
         if on and explicit:
             check(on == explicit, f'build.py --target fm1 {what} --polyphony resolves exactly as the default')
-        if off:
-            check(not off['polyphony'] and no_poly_define(off) and off['output_dir'] == dirname + '-nopoly'
-                  and 'polyphony' not in off['build_settings'] and 'poly_size_os_sources' not in off['build_settings'],
-                  f'build.py --target fm1 {what} --no-polyphony: no BR_CAP_POLY define, {dirname}-nopoly, '
-                  'build-settings.json without polyphony keys')
-            header_agrees(off, f'fm1 {what} --no-polyphony')
-        if on and off:
-            same = {k: on[k] == off[k] for k in ('identity', 'app_slot', 'package_layout', 'product_define')}
-            check(all(same.values()), f'build.py --target fm1 {what}: polyphony keeps the FM-1 identity, slot, '
-                  f'layout: {same}')
-            check([f for f in on['cflags'] if f != '-DBR_CAP_POLY=1'] == off['cflags'],
-                  f'build.py --target fm1 {what}: cflags with polyphony = --no-polyphony cflags + -DBR_CAP_POLY=1 only')
     for ui, dirname in (((), 'pattern-device-candidate-distribution'),):
         on = config('--target', 'fm1', *CAND, '--diagnostics', 'distribution', *ui)
-        off = config('--target', 'fm1', '--no-polyphony', *CAND, '--diagnostics', 'distribution', *ui)
-        if on and off:
-            check(on['output_dir'] == 'build/' + dirname and off['output_dir'] == f'build/{dirname}-nopoly',
-                  f'build.py --target fm1 distribution {" ".join(ui) or "HD (default)"}: build/{dirname}, '
-                  f'--no-polyphony build/{dirname}-nopoly')
-    rc, out, err = build_py('--target', 'fm1', '--polyphony')
-    check(rc == 2 and 'requires --pattern-device-candidate' in err and not out,
-          'build.py --target fm1 --polyphony without a device candidate is refused')
+        if on:
+            check(on['output_dir'] == 'build/' + dirname,
+                  f'build.py --target fm1 distribution {" ".join(ui) or "HD (default)"}: build/{dirname}')
+    c, d = config('--target', 'fm1', '--polyphony'), config('--target', 'fm1')
+    if c and d:
+        check(c == d and d['polyphony'], 'build.py --target fm1 --polyphony resolves exactly as the default')
     for t in ('fm1', 'smk37'):
-        rc, out, err = build_py('--target', t, '--polyphony', '--no-polyphony', *CAND)
-        check(rc == 2 and 'not allowed with' in err and not out,
-              f'build.py --target {t} --polyphony --no-polyphony is refused')
+        c = config('--target', t, '--build-number', '3045', '--diagnostics', 'distribution', '--release', '1.0')
+        if c:
+            check(c['release'] == '1.0' and c['version'] == '1.0' and c['packaged'],
+                  f'build.py --target {t} --release 1.0 is the instrument build, packaged')
+    for t in ('fm1', 'smk37'):
+        for args in (('--no-polyphony',), ('--no-polyphony', *CAND), ('--polyphony', '--no-polyphony', *CAND)):
+            rc, out, err = build_py('--target', t, *args)
+            check(rc == 2 and 'the build without polyphony was removed' in err and not out,
+                  f'build.py --target {t} {" ".join(args)} is refused: the build without polyphony was removed')
     s_def, s_on = config('--target', 'smk37', *CAND), config('--target', 'smk37', '--polyphony', *CAND)
     if s_def and s_on:
         check(s_def == s_on, 'build.py --target smk37 --polyphony resolves exactly as the default')
@@ -222,11 +206,6 @@ def poly_checks():
               'build.py --target smk37 candidate: not size-constrained, build/pattern-device-candidate-smk37, '
               'no polyphony keys (its default)')
         header_agrees(s_def, 'smk37 candidate')
-    c = config('--target', 'smk37', '--no-polyphony', *CAND)
-    if c:
-        header_agrees(c, 'smk37 --no-polyphony candidate')
-        check(c['output_dir'] == 'build/pattern-device-candidate-smk37',
-              'build.py --target smk37 --no-polyphony: same output directory as the default')
 
 
 def without_hd(output_dir):
@@ -245,7 +224,6 @@ def ui_checks():
     """HD is the only interface of both targets; --ui-standard (the removed standard interface) is refused"""
     modes = {'plain': (), 'distribution': ('--diagnostics', 'distribution'), 'candidate': CAND,
              'distribution candidate': CAND + ('--diagnostics', 'distribution'),
-             'distribution candidate --no-polyphony': CAND + ('--diagnostics', 'distribution', '--no-polyphony'),
              'target experiment': ('--pattern-target-experiment',)}
     for t in ('fm1', 'smk37'):
         for what, args in modes.items():
@@ -277,24 +255,21 @@ def build_py_checks():
     if c:
         check(c['target'] == 'fm1' and c['product_define'] == '-DBR_PRODUCT=BR_PRODUCT_ID_FM1' and
               c['identity'] == 'FM-1_9261389' and c['app_slot_hex'] == '0x8DFBC' and c['package_layout'] == 'fm1' and
-              not c['polyphony'] and c['output_dir'] == 'build' and c['link_ready'] and
-              '-DBR_CAP_POLY=1' not in c['cflags'] and '-DBR_CAP_POLY=0' not in c['cflags'],
-              'build.py default target is fm1: FM-1 define, FM-1_9261389, slot 0x8DFBC, fm1 layout, no poly, build')
+              c['polyphony'] and c['output_dir'] == 'build/pattern-device-candidate' and c['link_ready'] and
+              '-DBR_CAP_POLY=1' in c['cflags'] and '-DBR_INSTRUMENT_BUILD=1' in c['cflags'],
+              'build.py default target is fm1: FM-1 define, FM-1_9261389, slot 0x8DFBC, fm1 layout, the instrument '
+              'build with polyphony, build/pattern-device-candidate')
     c = config('--target', 'smk37')
     if c:
         check(c['target'] == 'smk37' and c['product_define'] == SMK and c['identity'] == 'SMK-37 Pro_9650001' and
-              c['app_slot_hex'] == '0x97400' and c['package_layout'] == 'smk37' and not c['polyphony'] and
-              '-DBR_CAP_POLY=0' in c['cflags'] and c['output_dir'] == 'build/smk37',
-              'build.py --target smk37: SMK define, SMK-37 Pro_9650001, slot 0x97400, smk37 layout, build/smk37, '
-              'poly off (-DBR_CAP_POLY=0) outside device candidates, as in JamesOS-K')
+              c['app_slot_hex'] == '0x97400' and c['package_layout'] == 'smk37' and c['polyphony'] and
+              '-DBR_CAP_POLY=1' in c['cflags'] and '-DBR_INSTRUMENT_BUILD=1' in c['cflags'],
+              'build.py --target smk37: SMK define, SMK-37 Pro_9650001, slot 0x97400, smk37 layout, the instrument '
+              'build with polyphony')
     c = config('--target', 'smk37', '--pattern-device-candidate', '--app-opt', 'Oz')
     if c:
         check(c['polyphony'] and '-DBR_CAP_POLY=1' in c['cflags'] and '-DBR_CAP_POLY=0' not in c['cflags'],
               'build.py --target smk37 --pattern-device-candidate: poly on (-DBR_CAP_POLY=1)')
-    c = config('--target', 'smk37', '--pattern-device-candidate', '--app-opt', 'Oz', '--no-polyphony')
-    if c:
-        check(not c['polyphony'] and '-DBR_CAP_POLY=0' in c['cflags'] and '-DBR_CAP_POLY=1' not in c['cflags'],
-              'build.py --target smk37 --pattern-device-candidate --no-polyphony: -DBR_CAP_POLY=0')
     poly_checks()
     ui_checks()
     for target, bad in (('fm1', 'SMK-37 Pro_9260012'), ('smk37', 'FM-1_9262153'), ('fm1', 'FM-2_1'),
@@ -305,8 +280,9 @@ def build_py_checks():
               f'build.py {" ".join(args)}: wrong-prefix identity refused')
     # The WP0 reference commands predict the reference build-settings.json,
     # with the project transfer SHA-256 source added since those builds.
-    # FM-1_9262153 was cut before polyphony was the FM-1 default: --no-polyphony is that build.
-    refs = (('fm1', ['--product', 'FM-1_9262153', '--ui-hd', '--no-polyphony'], 'build-settings-fm1-2153.json', set()),
+    # FM-1_9262153 was cut before polyphony: today's build adds the polyphony keys (allowed below).
+    refs = (('fm1', ['--product', 'FM-1_9262153', '--ui-hd'], 'build-settings-fm1-2153.json',
+             {'polyphony', 'poly_size_os_sources'}),
             ('smk37', ['--target', 'smk37', '--product', 'SMK-37 Pro_9260012'],
              'build-settings-smk37-9260012.json',
              {'ui_hd'}))   # JamesOS-K had no HD option; the unified build records ui_hd
@@ -316,7 +292,17 @@ def build_py_checks():
             continue
         want = json.loads((ROOT / 'tests/baselines' / ref).read_text())
         want['per_source_optimization']['src/pattern_sha256.c'] = 'Oz'
+        # Project delete is part of every instrument build since 29 Nov 2026; the reference builds lacked it.
+        want['per_source_optimization'].update({'src/project_delete_gate.c': 'Oz', 'src/project_delete_protocol.c': 'Oz'})
+        # The kit interface moved out of the Plaits package's directory (firmware/plaits is a submodule).
+        want['per_source_optimization']['plaits_kit/plaits_kit_c_api.cc'] = want['per_source_optimization'].pop('plaits/plaits_kit_c_api.cc')
         got, pending = c['build_settings'], {p.split('.')[0] for p in c['build_settings_pending']}
+        # Polyphony on the FM-1 compiles its size-constrained units at -Os; the reference predates it.
+        for unit in got.get('poly_size_os_sources', ()):
+            key = unit if unit in want['per_source_optimization'] else 'plaits/' + unit
+            check(want['per_source_optimization'].get(key) == 'O3' and got['per_source_optimization'].get(key) == 'Os',
+                  f'{name}: {key} is compiled for size with polyphony (reference: O3)')
+            want['per_source_optimization'][key] = 'Os'
         same = [k for k in want if k in got and k not in pending and got[k] == want[k]]
         differ = [k for k in want if k in got and k not in pending and got[k] != want[k]]
         missing = [k for k in want if k not in got]
@@ -332,9 +318,9 @@ def build_py_checks():
               f'(build-output keys not compared: {", ".join(sorted(pending))})'
               + (f'\n  differ {differ} missing {missing} extra {extra}' if differ or missing or extra else ''))
     c = config('--pattern-device-candidate', '--app-opt', 'Oz', '--diagnostics', 'distribution',
-               '--build-number', '3045', '--define', 'BR_MODEL_MOD_EXPERIMENT=1')
+               '--build-number', '3045', '--define', 'BR_MODEL_MOD=1')
     if c:
-        check(c['build_settings']['requested_defines'] == ['BR_MODEL_MOD_EXPERIMENT=1'],
+        check(c['build_settings']['requested_defines'] == ['BR_MODEL_MOD=1'],
               'explicit build definitions are recorded for reproduction')
 
 

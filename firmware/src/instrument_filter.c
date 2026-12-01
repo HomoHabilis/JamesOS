@@ -16,9 +16,6 @@
 #ifndef BR_FILTER_CUBE_SPLIT
 #define BR_FILTER_CUBE_SPLIT 0 /* saturator cube from two 32-bit multiplies instead of one 64-bit (bit-exact) */
 #endif
-#ifndef BR_FILTER_MUL_SMALL32_PATH
-#define BR_FILTER_MUL_SMALL32_PATH 1
-#endif
 /* instrument_fx.c tests this; the ladder is no longer optional. */
 #define BR_FILTER_LADDER 1
 #ifndef BR_FILTER_LADDER_COMP
@@ -56,7 +53,6 @@ static int32_t br_filter_div_pow2(int32_t value, uint32_t shift)
 
 static int32_t br_filter_mul_q15(int32_t x, uint32_t q)
 {
-#if BR_FILTER_MUL_SMALL32_PATH
     /* Source/part filter values usually occupy this interval. Both signs,
      * every Q15 coefficient and the truncation bias fit int32_t here. */
     if ((uint32_t)x + 65536u <= 131071u && q <= 32767u) {
@@ -64,7 +60,6 @@ static int32_t br_filter_mul_q15(int32_t x, uint32_t q)
         if (small < 0) small += 32767;
         return small >> 15;
     }
-#endif
     int64_t product = (int64_t)x * (int32_t)q;
     if (product < 0) product += 32767;
     return (int32_t)(product >> 15);
@@ -73,13 +68,7 @@ static int32_t br_filter_mul_q15(int32_t x, uint32_t q)
 static int32_t br_filter_slew(int32_t current, int32_t target)
 {
     int32_t d = target - current;
-#if FM1_NATIVE_OUTPUT_32K
-    int32_t step = d / 6; /* 6 frames at 32 kHz ~= the original 8 at 44.1. */
-#elif FM1_NATIVE_OUTPUT_48K
-    int32_t step = d / 9; /* 9 frames at 48 kHz ~= the original 8 at 44.1. */
-#else
     int32_t step = br_filter_div_pow2(d, 3u);
-#endif
     if (!step && d) step = d > 0 ? 1 : -1;
     return current + step;
 }
@@ -159,13 +148,7 @@ static int32_t br_filter_ladder_mul(int32_t g, int32_t x)
  * geometrically from 20 Hz to the top of the rate (tools/gen_filter_ladder.py). */
 static int32_t br_filter_ladder_target(uint32_t control)
 {
-#if FM1_NATIVE_OUTPUT_32K
-    return br_filter_ladder_g_32k[control];
-#elif FM1_NATIVE_OUTPUT_48K
-    return br_filter_ladder_g_48k[control];
-#else
     return br_filter_ladder_g[control];
-#endif
 }
 
 /* Resonance 0..127 -> a value interpolated linearly between nodes at
@@ -344,13 +327,7 @@ static int32_t br_filter_ladder(br_filter_t *f, int32_t input, uint32_t control,
 
 static int32_t br_filter_hp_target(uint32_t position)
 {
-#if FM1_NATIVE_OUTPUT_32K
-    return br_filter_hp_g_32k[position];
-#elif FM1_NATIVE_OUTPUT_48K
-    return br_filter_hp_g_48k[position];
-#else
     return br_filter_hp_g[position];
-#endif
 }
 
 /* Runs only when g or the resonance moves, at most once per 16 samples. */

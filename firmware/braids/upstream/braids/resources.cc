@@ -35,20 +35,6 @@
 #include "../../../hal/fm1_braids_wt_waves_symbol.h"
 #include "../../braids_wt_waves_pack.h"
 
-#if FM1_BRAIDS_PACK_WT_WAVES
-#if defined(FM1_DEVICE)
-#define FM1_BRAIDS_WT_WAVES_STORAGE_ATTR \
-  __attribute__((section(".bss.fm1_braids_wt_waves"), aligned(4), used))
-#else
-#define FM1_BRAIDS_WT_WAVES_STORAGE_ATTR
-#endif
-namespace braids {
-uint8_t fm1_braids_wt_waves_storage[FM1_BRAIDS_WT_WAVES_SAMPLE_COUNT]
-    FM1_BRAIDS_WT_WAVES_LINKER_LABEL(FM1_BRAIDS_WT_WAVES_LINKER_SYMBOL)
-        FM1_BRAIDS_WT_WAVES_STORAGE_ATTR;
-}  // namespace braids
-#undef FM1_BRAIDS_WT_WAVES_STORAGE_ATTR
-#endif
 
 namespace braids {
 
@@ -2848,18 +2834,6 @@ const int16_t* waveshaper_table[] = {
   ws_tri_fold,
 };
 
-#if FM1_BRAIDS_PACK_WT_WAVES
-static const uint8_t fm1_braids_wt_waves_packed[] = {
-#include "wt_waves_packed.inc"
-};
-static_assert(sizeof(fm1_braids_wt_waves_storage) == WT_WAVES_SIZE,
-              "Braids wavetable backing size changed");
-static_assert(sizeof(fm1_braids_wt_waves_packed) ==
-                  FM1_BRAIDS_WT_WAVES_PACKED_BYTES,
-              "Braids packed wavetable payload size changed");
-static_assert(WT_WAVES_SIZE == FM1_BRAIDS_WT_WAVES_SAMPLE_COUNT,
-              "Braids public wavetable size changed");
-#else
 const uint8_t wt_waves[] = {
      104,    105,    107,    108,
      110,    112,    115,    116,
@@ -11118,7 +11092,6 @@ const uint8_t wt_waves[] = {
        7,     15,     32,     54,
       75,     94,    109,    125,
 };
-#endif
 const uint8_t wt_map[] = {
      176,    255,    202,    193,
      121,    122,    124,    123,
@@ -11536,95 +11509,3 @@ const uint16_t* char_table[] = {
 
 }  // namespace braids
 
-#if FM1_BRAIDS_PACK_WT_WAVES
-namespace braids {
-
-static FM1_BRAIDS_WT_WAVES_INIT_ATTR bool fm1_braids_wt_waves_read_bits(
-    const uint8_t* packed, uint32_t packed_size, uint32_t* bit_position,
-    uint32_t count, uint32_t* value) {
-  if (!packed || !bit_position || !value || count == 0u || count > 8u ||
-      packed_size > 0xffffffffu / 8u ||
-      count > packed_size * 8u ||
-      *bit_position > packed_size * 8u - count) {
-    return false;
-  }
-  uint32_t remaining = count;
-  uint32_t result = 0u;
-  while (remaining) {
-    const uint32_t byte_index = *bit_position >> 3;
-    const uint32_t bit_offset = *bit_position & 7u;
-    const uint32_t available = 8u - bit_offset;
-    const uint32_t take = remaining < available ? remaining : available;
-    const uint32_t shift = available - take;
-    const uint32_t mask = (1u << take) - 1u;
-    result = (result << take) | ((packed[byte_index] >> shift) & mask);
-    *bit_position += take;
-    remaining -= take;
-  }
-  *value = result;
-  return true;
-}
-
-static FM1_BRAIDS_WT_WAVES_INIT_ATTR uint32_t fm1_braids_wt_waves_crc32(
-    const uint8_t* data, uint32_t size) {
-  uint32_t crc = 0xffffffffu;
-  for (uint32_t i = 0; i < size; ++i) {
-    crc ^= data[i];
-    for (uint32_t bit = 0; bit < 8u; ++bit)
-      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-  }
-  return crc ^ 0xffffffffu;
-}
-
-static FM1_BRAIDS_WT_WAVES_INIT_ATTR bool fm1_braids_wt_waves_decode() {
-  uint32_t bit_position = 0u;
-  for (uint32_t wave = 0; wave < FM1_BRAIDS_WT_WAVES_COUNT; ++wave) {
-    const uint32_t wave_offset = wave * FM1_BRAIDS_WT_WAVE_SAMPLES;
-    uint32_t sample = 0u;
-    if (!fm1_braids_wt_waves_read_bits(
-            fm1_braids_wt_waves_packed, sizeof(fm1_braids_wt_waves_packed),
-            &bit_position, 8u, &sample)) {
-      return false;
-    }
-    uint8_t previous = static_cast<uint8_t>(sample);
-    fm1_braids_wt_waves_storage[wave_offset] = previous;
-    for (uint32_t i = 1; i < FM1_BRAIDS_WT_WAVE_SAMPLES; ++i) {
-      uint32_t code = 0u;
-      if (!fm1_braids_wt_waves_read_bits(
-              fm1_braids_wt_waves_packed,
-              sizeof(fm1_braids_wt_waves_packed), &bit_position, 6u,
-              &code)) {
-        return false;
-      }
-      uint8_t current;
-      if (code == 32u) {
-        if (!fm1_braids_wt_waves_read_bits(
-                fm1_braids_wt_waves_packed,
-                sizeof(fm1_braids_wt_waves_packed), &bit_position, 8u,
-                &sample)) {
-          return false;
-        }
-        current = static_cast<uint8_t>(sample);
-      } else {
-        const int32_t delta = (code & 32u) ?
-            static_cast<int32_t>(code) - 64 : static_cast<int32_t>(code);
-        current = static_cast<uint8_t>(static_cast<int32_t>(previous) + delta);
-      }
-      fm1_braids_wt_waves_storage[wave_offset + i] = current;
-      previous = current;
-    }
-    if (bit_position & 7u) return false;
-  }
-  return bit_position == sizeof(fm1_braids_wt_waves_packed) * 8u;
-}
-
-}  // namespace braids
-
-extern "C" FM1_BRAIDS_WT_WAVES_INIT_ATTR int fm1_braids_wt_waves_init(void) {
-  if (!braids::fm1_braids_wt_waves_decode()) return 0;
-  return braids::fm1_braids_wt_waves_crc32(
-             braids::fm1_braids_wt_waves_storage,
-             FM1_BRAIDS_WT_WAVES_SAMPLE_COUNT) ==
-         FM1_BRAIDS_WT_WAVES_CRC32;
-}
-#endif  // FM1_BRAIDS_PACK_WT_WAVES

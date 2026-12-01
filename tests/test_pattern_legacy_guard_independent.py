@@ -37,6 +37,6 @@ with tempfile.TemporaryDirectory(prefix='fm1-legacy-guard-') as tmp:
     binary = Path(tmp) / 'probe'
     src.write_text(prefix + functions + main)
     for deny in (0, 1):
-        flags = ['-DFM1_DEVICE=1', f'-DFM1_PATTERN_TARGET_EXPERIMENT={deny}', f'-DEXPECT_DENIED={deny}']
+        flags = ['-DFM1_DEVICE=1', f'-DFM1_PATTERN_TARGET={deny}', f'-DEXPECT_DENIED={deny}']
         subprocess.run(['cc', '-std=c11', '-O1', '-g', '-fsanitize=address,undefined', *flags, str(src), '-o', str(binary)], check=True)
         subprocess.run([str(binary)], check=True)

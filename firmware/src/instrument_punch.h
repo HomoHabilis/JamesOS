@@ -8,7 +8,8 @@
  * 1 3 5 | 8 10 | 13 15 17 | 20 22 | 25. The rightmost (25) is the shift key;
  * holding it turns the other ten into four effect groups. One effect runs at
  * a time and it stays on while any key of its group is held, so sliding
- * between keys of the group neither restarts nor changes it. */
+ * between keys of the group does not restart it. Each key of a group picks one
+ * mode of the effect (br_punch_key_mode); the newest key still held rules. */
 enum { BR_PUNCH_NONE, BR_PUNCH_LOOP, BR_PUNCH_ECHO, BR_PUNCH_FILTER, BR_PUNCH_TREM };
 #define BR_PUNCH_SHIFT_KEY 25u
 
@@ -17,6 +18,9 @@ typedef struct {
     uint8_t active;        /* BR_PUNCH_* effect that is running */
     uint32_t held;         /* group keys that are down and belong to `active` */
     uint32_t consumed;     /* keys pressed in the mode, so their release is not a note */
+    uint8_t order[4];      /* held group keys, oldest first (a group has at most 3 keys) */
+    uint8_t n;             /* entries in order[] */
+    uint8_t mode;          /* live mode of `active` (the SMK-37 panel sets it from its pads) */
 } br_punch_keys_t;
 
 /* Group of a key: 1..4, or 0 if it is not a group key. */
@@ -31,16 +35,40 @@ static inline uint32_t br_punch_group(uint32_t key)
     }
 }
 
-/* Feed a key edge. Returns 1 if the mode consumed it (it must not play a
- * note or take part in any other key logic), 0 if it is an ordinary key. */
-static inline uint32_t br_punch_key(br_punch_keys_t *s, uint32_t key, uint32_t down)
+/* Mode a group key picks, in the br_punch_cfg_t field's own numbering (loop_len, echo_time,
+ * filter_shape, trem_rate): left to right = slow to fast. 0 for a key outside the groups. */
+static inline uint32_t br_punch_key_mode(uint32_t key)
+{
+    switch (key) {
+    case 1u: return 1u;  case 3u: return 2u;  case 5u: return 3u;     /* LOOP 1/2, 1/4, 1/8 bar */
+    case 8u: return 1u;  case 10u: return 2u;                          /* ECHO 1/16, 1/8 */
+    case 13u: return 0u; case 15u: return 1u; case 17u: return 2u;     /* FILTER LP, HP, LP SWEEP */
+    case 20u: return 1u; case 22u: return 2u;                          /* TREM 1/8, 1/16 */
+    default: return 0u;
+    }
+}
+
+/* Live mode: that of the most recently pressed key that is still held (0 when none). */
+static inline uint32_t br_punch_keys_mode(const br_punch_keys_t *s)
+{
+    return s->n ? br_punch_key_mode(s->order[s->n - 1u]) : 0u;
+}
+
+static inline void br_punch_order_drop(br_punch_keys_t *s, uint32_t key)
+{
+    uint32_t i, o = 0u;
+    for (i = 0u; i < s->n; ++i) if (s->order[i] != key) s->order[o++] = s->order[i];
+    s->n = (uint8_t)o;
+}
+
+static inline uint32_t br_punch_key_edge(br_punch_keys_t *s, uint32_t key, uint32_t down)
 {
     uint32_t group = br_punch_group(key);
     if (key >= 27u) return 0u;
     if (key == BR_PUNCH_SHIFT_KEY) {
         if (down) { s->shift = 1u; s->consumed |= 1u << key; return 1u; }
         if (!(s->consumed & (1u << key))) return 0u;
-        s->shift = 0u; s->active = BR_PUNCH_NONE; s->held = 0u;
+        s->shift = 0u; s->active = BR_PUNCH_NONE; s->held = 0u; s->n = 0u;
         s->consumed &= ~(1u << key);
         return 1u;
     }
@@ -48,14 +76,28 @@ static inline uint32_t br_punch_key(br_punch_keys_t *s, uint32_t key, uint32_t d
         if (!s->shift || !group) return 0u;           /* ordinary note */
         s->consumed |= 1u << key;
         if (s->active == BR_PUNCH_NONE) s->active = (uint8_t)group;
-        if (s->active == group) s->held |= 1u << key;  /* else: other group, ignored */
+        if (s->active == group) {                      /* else: other group, ignored */
+            s->held |= 1u << key;
+            br_punch_order_drop(s, key);
+            s->order[s->n++] = (uint8_t)key;
+        }
         return 1u;
     }
     if (!(s->consumed & (1u << key))) return 0u;
     s->consumed &= ~(1u << key);
     s->held &= ~(1u << key);
+    br_punch_order_drop(s, key);
     if (s->active != BR_PUNCH_NONE && !s->held) s->active = BR_PUNCH_NONE;
     return 1u;
+}
+
+/* Feed a key edge. Returns 1 if the mode consumed it (it must not play a
+ * note or take part in any other key logic), 0 if it is an ordinary key. */
+static inline uint32_t br_punch_key(br_punch_keys_t *s, uint32_t key, uint32_t down)
+{
+    uint32_t consumed = br_punch_key_edge(s, key, down);
+    if (consumed) s->mode = (uint8_t)br_punch_keys_mode(s);
+    return consumed;
 }
 
 /* ---- Settings. Every control has 4 choices or 32 steps so the whole set packs
@@ -91,6 +133,48 @@ typedef struct {
     int16_t *line; uint32_t line_len, write;
     int32_t acc, previous_wet;
 } br_punch_dsp_t;
+
+/* Name of a running effect and its mode, e.g. "LOOP 1/4", for badges and messages. */
+static inline const char *br_punch_mode_name(uint32_t effect, uint32_t mode)
+{
+    static const char *const loop[4] = {"LOOP 1 BAR", "LOOP 1/2", "LOOP 1/4", "LOOP 1/8"};
+    static const char *const echo[4] = {"ECHO 1/32", "ECHO 1/16", "ECHO 1/8", "ECHO DOT 1/8"};
+    static const char *const shape[4] = {"FILTER LP", "FILTER HP", "FILTER LP SWP", "FILTER HP SWP"};
+    static const char *const trem[4] = {"TREM 1/4", "TREM 1/8", "TREM 1/16", "TREM 1/32"};
+    switch (effect) {
+    case BR_PUNCH_LOOP: return loop[mode & 3u];
+    case BR_PUNCH_ECHO: return echo[mode & 3u];
+    case BR_PUNCH_FILTER: return shape[mode & 3u];
+    case BR_PUNCH_TREM: return trem[mode & 3u];
+    default: return "";
+    }
+}
+
+/* The mode the settings hold for an effect (0 for none). */
+static inline uint32_t br_punch_cfg_mode(const br_punch_cfg_t *c, uint32_t effect)
+{
+    switch (effect) {
+    case BR_PUNCH_LOOP: return c->loop_len & 3u;
+    case BR_PUNCH_ECHO: return c->echo_time & 3u;
+    case BR_PUNCH_FILTER: return c->filter_shape & 3u;
+    case BR_PUNCH_TREM: return c->trem_rate & 3u;
+    default: return 0u;
+    }
+}
+
+/* The settings with the running effect's mode replaced by the live one. */
+static inline br_punch_cfg_t br_punch_live_cfg(const br_punch_cfg_t *c, uint32_t effect, uint32_t mode)
+{
+    br_punch_cfg_t l = *c;
+    switch (effect) {
+    case BR_PUNCH_LOOP: l.loop_len = (uint8_t)(mode & 3u); break;
+    case BR_PUNCH_ECHO: l.echo_time = (uint8_t)(mode & 3u); break;
+    case BR_PUNCH_FILTER: l.filter_shape = (uint8_t)(mode & 3u); break;
+    case BR_PUNCH_TREM: l.trem_rate = (uint8_t)(mode & 3u); break;
+    default: break;
+    }
+    return l;
+}
 
 static inline int32_t br_punch_lerp(int32_t a, int32_t b, uint32_t t_q15)
 {

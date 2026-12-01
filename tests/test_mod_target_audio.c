@@ -41,9 +41,9 @@ static void test_sample_envelope_audio(void)
 {
     static int32_t plain[ENV_TEST_BLOCKS][BR_BLOCK * 2u];
     static int32_t modulated[ENV_TEST_BLOCKS][BR_BLOCK * 2u];
-    static const uint32_t kits[] = {BR_KIT_BRAIDS, BR_KIT_PLAITS};
+    static const uint32_t kits[] = {BR_KIT_PLAITS};
     static const uint32_t targets[] = {BR_TARGET_ATTACK, BR_TARGET_SUSTAIN, BR_TARGET_RELEASE};
-    for (uint32_t k = 0u; k < 2u; ++k) for (uint32_t t = 0u; t < 3u; ++t) {
+    for (uint32_t k = 0u; k < 1u; ++k) for (uint32_t t = 0u; t < 3u; ++t) {
         uint32_t differing = 0u, audible = 0u;
         uint32_t first = targets[t] == BR_TARGET_RELEASE ? 4u : 0u;
         render_sample_envelope(kits[k], targets[t], 0u, plain);
@@ -83,8 +83,8 @@ static void render_filter_route(uint32_t preset, int32_t amount,
 static void test_filter_route_audio(void)
 {
     static int32_t open[ENV_TEST_BLOCKS][BR_BLOCK*2u], low[ENV_TEST_BLOCKS][BR_BLOCK*2u], high[ENV_TEST_BLOCKS][BR_BLOCK*2u];
-    static const uint32_t presets[]={BR_FIRST_PLAITS,BR_KIT_BRAIDS,BR_KIT_PLAITS};
-    for (uint32_t p=0;p<3;++p) {
+    static const uint32_t presets[]={BR_FIRST_PLAITS,BR_KIT_PLAITS};
+    for (uint32_t p=0;p<2;++p) {
         uint32_t audible=0;
         render_filter_route(presets[p],0,open);
         render_filter_route(presets[p],-55,low);
@@ -98,8 +98,8 @@ static void test_filter_route_audio(void)
 static void test_note_random_kit_events(void)
 {
     static int32_t pcm[BR_BLOCK*2u];
-    const uint32_t kits[]={BR_KIT_BRAIDS,BR_KIT_PLAITS};
-    for(uint32_t k=0;k<2;++k) {
+    const uint32_t kits[]={BR_KIT_PLAITS};
+    for(uint32_t k=0;k<1;++k) {
         br_app_init(); br_load_preset(BR_DRUM_PART,kits[k]);
         uint32_t old=br_mod_state[BR_DRUM_PART].note_random;
         br_engine_note_on(BR_DRUM_PART,br_drum_lane_note(0),100);

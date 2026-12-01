@@ -10,7 +10,7 @@
 
 int main(int argc, char **argv)
 {
-    uint32_t preset = !strcmp(argv[1], "plaits") ? BR_KIT_PLAITS : !strcmp(argv[1], "braids") ? BR_KIT_BRAIDS : !strcmp(argv[1], "808") ? BR_KIT_808 : BR_KIT_909, blocks = argc > 3 ? (uint32_t)atoi(argv[3]) : 340u;
+    uint32_t preset = ((void)argv[1], BR_KIT_PLAITS), blocks = argc > 3 ? (uint32_t)atoi(argv[3]) : 340u;
     FILE *f = fopen(argv[2], "wb");
     static const uint16_t steps[16] = { 1u, 0u, 4u, 0u, 4u, 0u, 4u, 8u, 2u, 0u, 4u, 0u, 4u, 0u, 4u, 8u }; /* lane 0 kick, 1 snare, 2 hat, 3 hat 2 */
     br_app_init(); fm1_ms = 2000u;

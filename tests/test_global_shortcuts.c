@@ -95,7 +95,14 @@ int main(void)
         c=br_control(k); br_control_text(k,&c,text);
         assert(!strcmp(text,"1"));
     }
-    assert(!br_control(3u).label[0]); /* MIDI 1 slot 4 is unused */
+    {   /* MIDI 1 slot 4: the MPE zone, OFF or one synth track (midi_mpe.h) */
+        br_control_t c=br_control(3u); char text[24];
+        assert(!strcmp(c.label,"MPE") && c.value==0 && c.high==(int32_t)BR_SYNTH_PARTS);
+        br_control_text(3u,&c,text); assert(!strcmp(text,"OFF"));
+        br_control_turn(3u,2); c=br_control(3u); br_control_text(3u,&c,text);
+        assert(br_mpe_part==2u && !strcmp(text,"TRACK 2"));
+        br_control_turn(3u,-9); assert(br_mpe_part==0u);
+    }
     br_ui.screen[BR_PAGE_MIX]=2u; br_midi_clock_enabled=0u;
     { br_control_t c=br_control(2u); assert(!strcmp(c.label,"CLOCK SOURCE") && !strcmp(c.text,"OFF")); }
     br_control_turn(2u,1);
@@ -138,6 +145,13 @@ int main(void)
     up(BTN_GLO); assert(br_ui.screen[BR_PAGE_MIX]==3u);   /* MIXER -> GLOBAL / PAN */
 #endif
 
+#if BR_PRODUCT_SMK37
+    /* SMK-37: no SELECT knob: GLO held + SELECT jumps nowhere and leaves the filter alone. */
+    br_ui.page=BR_PAGE_HOME; br_master.fx.filter=50u;
+    down(BTN_GLO); turn(ENC_SELECT,1);
+    assert(br_ui.page==BR_PAGE_HOME && br_master.fx.filter==50u);
+    up(BTN_GLO);
+#else
     br_ui.page=BR_PAGE_HOME; br_master.fx.filter=50u;
     down(BTN_GLO); turn(ENC_SELECT,1);
     assert(br_ui.page==BR_PAGE_MIX && br_ui.screen[BR_PAGE_MIX]==1u && br_master.fx.filter==51u);
@@ -153,7 +167,8 @@ int main(void)
     br_ui.page=BR_PAGE_HOME; br_master.fx.filter=50u; down(BTN_GLO); turn(ENC_SELECT,1); turn(ENC_SELECT,1);
     assert(br_ui.page==BR_PAGE_MIX && br_master.fx.filter==52u);
     up(BTN_GLO);
-    for (uint32_t e=ENC_SELECT; e<=ENC_KNOB1; e+=ENC_KNOB1-ENC_SELECT) {
+#endif
+    for (uint32_t e=BR_PRODUCT_SMK37 ? ENC_KNOB1 : ENC_SELECT; e<=ENC_KNOB1; e+=ENC_KNOB1-ENC_SELECT) {
         snap(e,0,1,64); snap(e,20,1,64); snap(e,64,1,127); snap(e,127,1,127);
         snap(e,127,-1,64); snap(e,100,-1,64); snap(e,64,-1,0); snap(e,0,-1,0);
     }
@@ -169,7 +184,10 @@ int main(void)
     br_ui.message_until=0; br_master.fx.filter=20u; down(BTN_GLO);
     for (uint32_t i=0; i<450u; ++i) tick();
     assert(!br_ui.message[0] || (int32_t)(br_ui.message_until-fm1_ms)<=0);
-    turn(ENC_SELECT,1); assert(br_master.fx.filter==64u); up(BTN_GLO);
+#if !BR_PRODUCT_SMK37
+    turn(ENC_SELECT,1); assert(br_master.fx.filter==64u);
+#endif
+    up(BTN_GLO);
 
     /* Global filter has the same OCT- + knob 1 gesture as the track filter. */
     oct_filter_snap(0,1,64); oct_filter_snap(20,1,64); oct_filter_snap(64,1,127); oct_filter_snap(127,1,127);
@@ -238,7 +256,7 @@ int main(void)
     br_ui.page=BR_PAGE_SEQ; br_ui.screen[BR_PAGE_SEQ]=0; br_ui.part=BR_DRUM_PART;
     br_load_preset(BR_DRUM_PART,BR_KIT_PLAITS);br_ui.lane=0;
     down(BTN_GLO); turn(ENC_SELECT,1);
-    assert(br_ui.page==BR_PAGE_SEQ && br_ui.lane==1u);
+    assert(br_ui.page==BR_PAGE_SEQ && br_ui.lane==(BR_PRODUCT_SMK37 ? 0u : 1u));   /* SMK-37: the black keys select lanes */
     up(BTN_GLO); assert(br_ui.page==BR_PAGE_MIX && br_ui.screen[BR_PAGE_MIX]==BR_GLO_FIRST);
 
     br_ui.page=BR_PAGE_HOME; es_open(); assert(es.mode);

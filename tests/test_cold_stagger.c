@@ -10,7 +10,7 @@ static void setup(void)
 {
     br_app_init(); fm1_ms = 2000u;
     for (uint32_t p = 0u; p < BR_SYNTH_PARTS; ++p) br_load_preset(p, BR_FIRST_PLAITS + p);
-    br_load_preset(BR_DRUM_PART, BR_KIT_BRAIDS);
+    br_load_preset(BR_DRUM_PART, BR_KIT_PLAITS);
     for (uint32_t p = 0u; p < BR_PARTS; ++p) {
         br_snapshot(p); br_select_mode(p); br_build_effective(p);
         br_quiet_part[p] = 1u;                       /* as after a few seconds of silence */

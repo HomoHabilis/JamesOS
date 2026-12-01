@@ -21,10 +21,10 @@ profile = ["-DBR_AUDIO_INTERNAL_BLOCK160=0", "-DBR_AUDIO_INTERNAL_BLOCK256=1",
            "-DBR_FX_RATE_SIGNED_441_RECIP=0", "-DBR_FX_TAPE_WOW_DELTA_LUT=0",
            "-DBR_AUDIO_FOREGROUND_FIXED8_PLAN=0", "-DBR_AUDIO_FAILURE_JOB_PROFILE_DIAG=0",
            "-DBR_AUDIO_FAILURE_JOB_STAGE_PROFILE_DIAG=0"]
-plaits = [fw / "plaits/plaits_c_api.cc", fw / "plaits/plaits_kit_c_api.cc"]
+plaits = [fw / "plaits/plaits_c_api.cc", fw / "plaits_kit/plaits_kit_c_api.cc"]
 plaits += sorted((fw / "plaits/upstream/plaits").rglob("*.cc"))
 plaits += sorted((fw / "plaits/upstream/stmlib").rglob("*.cc"))
-braids = [fw / "braids/braids_c_api.cc", fw / "braids/braids_perc_c_api.cc"]
+braids = [fw / "braids/braids_c_api.cc"]
 braids += [fw / "braids/upstream/braids" / (name + ".cc") for name in
            ("analog_oscillator", "digital_oscillator", "macro_oscillator", "resources")]
 includes = ["-I" + str(fw / path) for path in
@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix="fm1-partial-frame-") as temp:
                     "-ffunction-sections", "-fdata-sections", *profile, *includes,
                     str(root / "tests/test_partial_frame_reconstruction.c"),
                     "-x", "none", *map(str, objects), linker, "-o", str(binary)], check=True)
-    for kit in (48, 76):  # Braids and Plaits kits
+    for kit in (76,):  # the Plaits kit, the only drum engine
         for lane in (0, 3):
             for pattern in (0, 1):  # pending kit finalizer, or pending synths
                 args = [str(binary), str(kit), str(lane), str(pattern)]

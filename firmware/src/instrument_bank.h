@@ -118,27 +118,27 @@ static inline void br_bank_state(const br_bank_t *b, br_bank_state_t *s)
 
 /* Kit patches use existing saved controls; no new preset IDs or session bytes.
  * They leave the pattern, lane assignments, mix, routing and effects untouched. */
-#define BR_KIT_BANK_COUNT (BR_ENABLE_PLAITS ? 12u : 3u)
+#define BR_KIT_BANK_COUNT 9u
+#define BR_KIT_BANK_80S 3u   /* "80S KIT" */
+#define BR_KIT_BANK_90S 6u   /* "90S KIT" */
 typedef struct {
     char name[11];
     uint8_t preset, timbre, color, harmonics, decay, snap;
     int8_t tune;
 } br_kit_patch_t;
 static const br_kit_patch_t br_kit_bank[BR_KIT_BANK_COUNT] = {
-    {"BRAIDS",     BR_KIT_BRAIDS, 64, 64, 64, 64, 64, 0},
-    {"BRAIDS LOW", BR_KIT_BRAIDS, 32, 38, 64, 98, 36,-5},
-    {"BRAIDS AIR", BR_KIT_BRAIDS,100,108, 64, 42,110, 5},
-#if BR_ENABLE_PLAITS
+    /* DECAY rests at 64 in every patch. Until the kit's DECAY was moved to the engines' own decay it
+     * shifted HARMONICS one for one, so each patch's old DECAY offset is folded into its HARMONICS here
+     * (PLAITS LOW: 35 + (95 - 64) = 66): the kicks, snare, clap and open hat sound as they did. */
     {"PLAITS",     BR_KIT_PLAITS, 64, 64, 64, 64, 64, 0},
-    {"PLAITS LOW", BR_KIT_PLAITS, 34, 38, 35, 95, 40,-5},
-    {"PLAITS AIR", BR_KIT_PLAITS,104,105,102, 42,105, 5},
-    {"80S KIT",    BR_KIT_PLAITS, 42, 40, 38, 94, 45, -3},
-    {"80S DEEP",   BR_KIT_PLAITS, 32, 34, 25,105, 35, -5},
-    {"80S BRIGHT", BR_KIT_PLAITS, 64, 68, 50, 76, 70, 0},
-    {"90S KIT",    BR_KIT_PLAITS, 76, 82, 70, 78, 92, 0},
-    {"90S DEEP",   BR_KIT_PLAITS, 55, 60, 60, 94, 70, -3},
-    {"90S BRIGHT", BR_KIT_PLAITS,100,105, 95, 65,110, 3},
-#endif
+    {"PLAITS LOW", BR_KIT_PLAITS, 34, 38, 66, 64, 40,-5},
+    {"PLAITS AIR", BR_KIT_PLAITS,104,105, 80, 64,105, 5},
+    {"80S KIT",    BR_KIT_PLAITS, 42, 40, 68, 64, 45, -3},
+    {"80S DEEP",   BR_KIT_PLAITS, 32, 34, 66, 64, 35, -5},
+    {"80S BRIGHT", BR_KIT_PLAITS, 64, 68, 62, 64, 70, 0},
+    {"90S KIT",    BR_KIT_PLAITS, 76, 82, 84, 64, 92, 0},
+    {"90S DEEP",   BR_KIT_PLAITS, 55, 60, 90, 64, 70, -3},
+    {"90S BRIGHT", BR_KIT_PLAITS,100,105, 96, 64,110, 3},
 };
 typedef struct { uint32_t preset, timbre, color, harmonics, decay, snap; int32_t tune; } br_kit_bank_state_t;
 static inline void br_kit_bank_take(br_kit_bank_state_t *s, const volatile br_sound_t *k)
@@ -161,7 +161,7 @@ static inline const char *br_sel_entry_name(uint32_t part, uint32_t entry)
 
 /* Browser state for one visit to the SEL page. `base` is what the track holds
  * when it is left without loading: the sound it had on entry, or the last
- * sound loaded. `undo` is the sound before the last load. `loaded` says the
+ * sound loaded. `loaded` says the
  * shown sound has been kept (SEL pressed on it). */
 typedef struct {
     uint8_t active;                  /* a visit is open: `base` is valid */
@@ -170,10 +170,9 @@ typedef struct {
     uint8_t top[BR_PARTS];                  /* first of the five listed entries */
     uint8_t shown;                   /* the highlighted entry is on the track */
     uint8_t loaded;                  /* the shown entry was confirmed */
-    uint8_t undo_ready;
     uint32_t knob_ms;                /* when knob 1 last moved the cursor (lights its chip) */
-    br_bank_state_t base, undo;
-    br_kit_bank_state_t kit_base, kit_undo;
+    br_bank_state_t base;
+    br_kit_bank_state_t kit_base;
 } br_sel_t;
 
 #define BR_SEL_ROWS 5u
@@ -197,7 +196,7 @@ static inline void br_sel_show(br_sel_t *s, uint32_t part, volatile br_sound_t *
                                volatile br_mod_config_t *m)
 {
     br_bank_state_t entry;
-    if (!s->active) { if (part == BR_DRUM_PART) br_kit_bank_take(&s->kit_base, k); else br_bank_take(&s->base, k, m); s->active = 1u; s->part = (uint8_t)part; s->undo_ready = 0u; }
+    if (!s->active) { if (part == BR_DRUM_PART) br_kit_bank_take(&s->kit_base, k); else br_bank_take(&s->base, k, m); s->active = 1u; s->part = (uint8_t)part; }
     if (part == BR_DRUM_PART) br_kit_bank_apply(&br_kit_bank[s->cursor[part]], k);
     else { br_bank_state(&br_bank[s->cursor[part]], &entry); br_bank_put(&entry, k, m); }
     s->shown = 1u; s->loaded = 0u;
@@ -207,27 +206,18 @@ static inline void br_sel_show(br_sel_t *s, uint32_t part, volatile br_sound_t *
 static inline void br_sel_leave(br_sel_t *s, volatile br_sound_t *k, volatile br_mod_config_t *m)
 {
     if (s->active && s->shown) { if (s->part == BR_DRUM_PART) br_kit_bank_put(&s->kit_base, k); else br_bank_put(&s->base, k, m); }
-    s->active = s->shown = s->loaded = s->undo_ready = 0u;
+    s->active = s->shown = s->loaded = 0u;
 }
 
-/* Keep the shown entry: the old base becomes the undo step. */
+/* Keep the shown entry as the base for subsequent previews. */
 static inline uint32_t br_sel_load(br_sel_t *s, const volatile br_sound_t *k,
                                    const volatile br_mod_config_t *m)
 {
     if (!s->active || !s->shown) return 0u;
-    if (s->part == BR_DRUM_PART) { s->kit_undo = s->kit_base; br_kit_bank_take(&s->kit_base, k); }
-    else { s->undo = s->base; br_bank_take(&s->base, k, m); }
-    s->undo_ready = 1u; s->loaded = 1u;
+    if (s->part == BR_DRUM_PART) br_kit_bank_take(&s->kit_base, k);
+    else br_bank_take(&s->base, k, m);
+    s->loaded = 1u;
     return 1u;
 }
 
-/* Go back to the sound before the last load. */
-static inline uint32_t br_sel_undo(br_sel_t *s, volatile br_sound_t *k, volatile br_mod_config_t *m)
-{
-    if (!s->active || !s->undo_ready) return 0u;
-    if (s->part == BR_DRUM_PART) { br_kit_bank_put(&s->kit_undo, k); s->kit_base = s->kit_undo; }
-    else { br_bank_put(&s->undo, k, m); s->base = s->undo; }
-    s->undo_ready = 0u; s->shown = 0u; s->loaded = 0u;
-    return 1u;
-}
 #endif

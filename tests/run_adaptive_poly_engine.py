@@ -7,7 +7,7 @@ import platform
 import subprocess
 import host_target
 
-os.environ['BR_HOST_EXTRA_DEFINES'] = '-DBR_ADAPTIVE_POLY=1 -DBR_MODEL_MOD_EXPERIMENT=1'
+os.environ['BR_HOST_EXTRA_DEFINES'] = '-DBR_ADAPTIVE_POLY=1 -DBR_MODEL_MOD=1'
 host_target.activate(host_target.target(), with_poly=True)
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--reuse-dsp', action='store_true')

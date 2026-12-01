@@ -1,4 +1,3 @@
-/* Experimental reviewed-delete transaction gate; no transport entry point. */
 #ifndef PROJECT_DELETE_GATE_H
 #define PROJECT_DELETE_GATE_H
 #include <stdint.h>

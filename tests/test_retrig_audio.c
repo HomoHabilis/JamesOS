@@ -61,8 +61,8 @@ int main(void) {
 
     /* Output must diverge only after the first scheduled repeat. */
     static int32_t baseline[6][BR_BLOCK*2u], repeated[6][BR_BLOCK*2u];
-    static const uint32_t kits[]={BR_KIT_BRAIDS,BR_KIT_PLAITS,BR_KIT_808,BR_KIT_909};
-    for(uint32_t i=0;i<4u;i++){
+    static const uint32_t kits[]={BR_KIT_PLAITS};
+    for(uint32_t i=0;i<1u;i++){
         setup(); br_load_preset(BR_DRUM_PART,kits[i]); br_part[BR_DRUM_PART].step[0]=1u;
         for (uint32_t b=0;b<6;b++) assert(app_audio(baseline[b],BR_BLOCK)==FM1_AUDIO_RENDER_OK);
         setup(); br_load_preset(BR_DRUM_PART,kits[i]); br_part[BR_DRUM_PART].step[0]=1u; br_seq_kit_retrig[0][0]=2u;

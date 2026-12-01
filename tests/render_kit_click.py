@@ -31,7 +31,7 @@ def main():
     sys.path.insert(0, str(ROOT))
     for name, preset in (('plaits', None), ('808', None)):
         pass
-    for name in ('plaits', 'braids'):
+    for name in ('plaits',):
         # the preset id is the enum value; get it from the host build through a tiny C program is overkill: the runner passes the number
         pid = name
         before = render(b0, pid, out / (name + '_before.raw')); after = render(b1, pid, out / (name + '_after.raw'))

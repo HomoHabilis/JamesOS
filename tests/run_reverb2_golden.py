@@ -8,7 +8,10 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 # The firmware's strict floating point (no contraction) and wrapping integer flags.
 FLAGS = ['-std=gnu11', '-O2', '-fwrapv', '-ffp-contract=off', '-fno-fast-math',
-         '-Wall', '-Wno-unused-function']
+         '-Wall', '-Wno-unused-function',
+         # The prototype's own level and tail end: the shipped build runs the lines hotter and fades the tail
+         # (RV2_LINE_GAIN, RV2_TAIL_FADE in instrument_reverb2.h); tests/run_global_reverb.py covers those.
+         '-DRV2_LINE_GAIN=1', '-DRV2_TAIL_FADE=0']
 BUILDS = [
     ('shipped', []),
     ('up4', ['-DRV2_UPSAMPLE_TAPS=4']),

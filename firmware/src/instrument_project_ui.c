@@ -166,8 +166,9 @@ static void es_confirm(void) {
         es.mode=3;es.slot_purpose=0;es.slot=0;return;
     }
     if(es.mode==3){
+        if(!es_slot_ready(es.slot))es_scan_now(es.slot);      /* playing: stop and read the slot now */
         if(!es_slot_ready(es.slot)){
-            es_error(es_slot_retry(es.slot)?"RETRYING SLOT":br_playing?"STOP PLAYBACK":"SCANNING SLOTS");return;
+            es_error(es_slot_retry(es.slot)?"RETRYING SLOT":"SCANNING SLOTS");return;
         }
         if(es.slot_purpose==1){
             if(!es_slot_loadable(es.slot)){es_error(es_directory[es.slot].state==3&&es_directory[es.slot].old?"OLD PROJECT - NOT LOADED":"SLOT UNAVAILABLE");return;}
@@ -242,6 +243,9 @@ static int es_input(uint32_t *buttons,uint32_t *released,uint32_t keys) {
     if(a||b||down||up)br_ui.redraw=1;
     if(a||b||(down&((1u<<BTN_OCT_DOWN)|(1u<<BTN_OCT_UP))))es.notice[0]=0;
     (void)fm1_enc_take(ENC_KNOB3);(void)fm1_enc_take(ENC_KNOB4);(void)fm1_enc_take(ENC_SELECT);(void)fm1_enc_take(ENC_ALGORITHM);(void)fm1_enc_take(ENC_PRESETS);
+#if BR_PRODUCT_SMK37
+    for(unsigned hk=0;hk<4u;hk++)(void)fm1_enc_take(ENC_HOME1+hk);   /* the home knobs do nothing in this menu */
+#endif
     if(es.mode==1){es.action=br_clip(es.action+a,0,3);}
     else if(es.mode==2)es.choice=br_clip(es.choice+a,0,2);
     else if(es.mode==3)es.slot=br_clip(es.slot+a,0,11);

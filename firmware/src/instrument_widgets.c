@@ -12,7 +12,7 @@ enum br_widget_kind {
     BR_WIDGET_POT_BIPOLAR, BR_WIDGET_COMP_SOURCE, BR_WIDGET_MONITOR,
     BR_WIDGET_ARP_MODE, BR_WIDGET_ARP_RATE, BR_WIDGET_PATCH_OFF,
     BR_WIDGET_FILTER_TARGET, BR_WIDGET_RESONANCE_TARGET, BR_WIDGET_MIDI_CHANNEL
-    /* Parameter graphics (PARAM-GRAPHICS-BUILD.md), one group per batch file
+    /* Parameter graphics, one group per batch file
      * instrument_widgets_params_a.c .. _d.c. Append only; never reorder. */
     , BR_WIDGET_ENV_AMOUNT, BR_WIDGET_KEYTRACK, BR_WIDGET_TUNE, BR_WIDGET_ENV_MODE,  /* A */
     BR_WIDGET_LFO_DEPTH, BR_WIDGET_ENABLE, BR_WIDGET_FOLLOWER,
@@ -389,7 +389,7 @@ static int32_t br_widget_text_width_scaled(const char *text, int32_t scale)
 {
     return hd_text_width_scaled(text, scale);
 }
-/* Where to draw text so its right edge stays where the pixel font put it
+/* Where to draw text so its right edge stays where its full cells would end
  * when drawn at x (labels placed by a fixed x rather than by a measurement). */
 static int32_t br_widget_text_reright(int32_t x, const char *text, int32_t scale)
 {
@@ -406,19 +406,7 @@ static int32_t br_widget_text_recentre(int32_t x, const char *text, int32_t scal
 static void br_widget_text_scaled(int32_t x, int32_t y, const char *text, uint16_t color, int32_t scale)
 {
     if (!text) return;
-    hd_text(x, y, text, color, scale);       /* proportional advances, the pixel font's rows */
-    return;
-    while (*text) {
-        uint8_t ch = (uint8_t)*text++;
-        uint32_t width = james_font_width(ch);
-        for (uint32_t row = 0; row < 8u; ++row) {
-            uint8_t bits = james_font_row(ch, row);
-            for (uint32_t col = 0; col < width; ++col)
-                if (bits & (1u << (width - 1u - col)))
-                    cv_rect(x + (int32_t)col * scale, y + (int32_t)row * scale, scale, scale, color);
-        }
-        x += ((int32_t)width + 1) * scale;
-    }
+    hd_text(x, y, text, color, scale);       /* proportional advances */
 }
 static void br_widget_text(int32_t x, int32_t y, const char *text, uint16_t color)
 {

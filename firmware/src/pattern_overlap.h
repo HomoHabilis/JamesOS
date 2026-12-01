@@ -8,7 +8,7 @@
 #define FM1_PATTERN_OVERLAP_H
 #include <stddef.h>
 #include <stdint.h>
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DEVICE_CANDIDATE) && FM1_PATTERN_DEVICE_CANDIDATE
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DEVICE) && FM1_PATTERN_DEVICE
 #define FM1_PATTERN_OVERLAP_SHARED 1
 int fm1_mem_overlap(const void *a, size_t an, const void *b, size_t bn);
 #else

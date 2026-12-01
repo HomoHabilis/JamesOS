@@ -52,7 +52,6 @@ int main(void)
 {
     br_session_t session;
     br_app_init();
-#if BR_FX_GLOBAL_REVERB
     /* The audio planner must still receive the measured reverb-job cost. */
 #if FM1_DEVELOPMENT_DIAGNOSTICS
     br_gr_stats[2] = 1234u;
@@ -62,7 +61,6 @@ int main(void)
     assert(br_fx_shared_reverb_cost() == 1234u);
     br_fx_init();
     assert(br_fx_shared_reverb_cost() == 0u);
-#endif
     {
         uint8_t reply[128], workload[4] = {0xf4u, 1u, 0u, 0u};
         uint32_t n;

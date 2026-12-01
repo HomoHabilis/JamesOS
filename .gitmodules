@@ -1,0 +1,3 @@
+[submodule "firmware/plaits"]
+	path = firmware/plaits
+	url = https://github.com/aarongrando/jamesos-plaits.git

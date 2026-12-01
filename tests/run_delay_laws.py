@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the delay-law test (TIME list, feedback law, bandwidth, tail across
-changes) on the host at the device rate (32 kHz); never access hardware.
+changes) on the host at the device rate (44.1 kHz); never access hardware.
   --ref DIR   also build DIR (another copy of the source) and print its
               measurements (no checks), for before/after tables."""
 import argparse
@@ -11,9 +11,7 @@ import host_target                      # product selection: BR_HOST_TARGET
 ROOT = Path(__file__).resolve().parents[1]
 FLAGS = [
     '-std=c11', '-O2', '-fwrapv', '-Wno-unused-function',
-    '-DFM1_NATIVE_OUTPUT_32K=1', '-DFM1_NATIVE_OUTPUT_48K=0',
-    '-DBR_AUDIO_INTERNAL_BLOCK160=1', '-DBR_AUDIO_INTERNAL_BLOCK256=0',
-    '-DPLAITS_INTERNAL_SAMPLE_RATE=44100', '-DFM1_PLAITS_SOURCE_RATE_32K=0',
+        '-DPLAITS_INTERNAL_SAMPLE_RATE=44100', '-DFM1_PLAITS_SOURCE_RATE_32K=0',
     '-DFM1_PLAITS_SOURCE_RATE_44100=1', '-DFM1_PLAITS_SOURCE_RATE_38400=0',
     '-DFM1_PLAITS_SOURCE_RATE_48000=0', '-DFM1_PLAITS_SRC_LAGRANGE4=0',
     '-DFM1_PLAITS_SRC_FLOAT_PHASE_FRACTION=0', '-DFM1_PLAITS_PHASE_LUT=0',

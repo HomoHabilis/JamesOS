@@ -43,20 +43,22 @@ int main(void)
     br_smk_pedal_set(0u);
     assert(!br_ui.sustain_note[37]);
 
-    /* A key pressed while a tonal step pad is held sets that step's pitch (FM-1 A10). */
+    /* Keys pressed while a tonal step pad is held set that step's notes (br_smk_kb_seq: the keys held together). */
     br_ui.octave = 0;
     br_step_trigger_toggle(0u, 3u, 0u, 0u, 0u);
     assert(br_step_active(0u, 3u, 0u, 0u));
     br_ui.step_press_key = 40u; br_ui.step_press_part = 0u; br_ui.step_press_step = 3u;
     br_ui.step_press_lane = 0u; br_ui.step_press_kit = 0u; br_ui.step_edit_active = 0u;
-    br_smk_step_pitch_key(4u);
+    br_smk_kb_seq(1u << 4, 1u << 4, velocity); br_smk_kb_seq(0u, 0u, velocity);
     assert(br_step_note_get(0u, 3u, 0u) == 57u && br_ui.step_edit_active);
-    br_ui.step_press_kit = 1u; br_smk_step_pitch_key(6u);            /* kit steps ignore it */
+    br_ui.step_press_kit = 1u;                                         /* kit steps ignore it */
+    br_smk_kb_seq(1u << 6, 1u << 6, velocity); br_smk_kb_seq(0u, 0u, velocity);
     assert(br_step_note_get(0u, 3u, 0u) == 57u);
     br_ui.step_press_kit = 0u; br_ui.step_press_step = 4u; br_ui.step_edit_active = 0u;
-    br_smk_step_pitch_key(6u);                                        /* empty steps ignore it */
-    assert(!br_step_active(0u, 4u, 0u, 0u) && !br_ui.step_edit_active);
-    br_ui.step_press_key = BR_STEP_NO_PRESS; br_smk_step_pitch_key(6u); /* nothing held */
-    assert(br_step_note_get(0u, 3u, 0u) == 57u);
+    br_smk_kb_seq(1u << 6, 1u << 6, velocity); br_smk_kb_seq(0u, 0u, velocity);   /* a held empty step takes it */
+    assert(br_step_active(0u, 4u, 0u, 0u) && br_step_note_get(0u, 4u, 0u) == 59u && br_ui.step_edit_active);
+    br_ui.step_press_key = BR_STEP_NO_PRESS;                           /* nothing held: the insertion default */
+    br_smk_kb_seq(1u << 8, 1u << 8, velocity); br_smk_kb_seq(0u, 0u, velocity);
+    assert(br_step_note_get(0u, 3u, 0u) == 57u && br_ui.seq_default[0][0].note == 61u);
     return 0;
 }

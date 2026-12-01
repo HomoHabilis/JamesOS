@@ -8,12 +8,11 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ['-std=c11', '-O2', '-fwrapv', '-Wall', '-Wno-unused-function', '-Ifirmware/src', '-Ifirmware/gen']
+# One rate: the instrument runs at 44.1 kHz and the firmware has no other (29 Nov 2026).
 RATES = {
-    '44k': ['-DFM1_NATIVE_OUTPUT_32K=0', '-DFM1_NATIVE_OUTPUT_48K=0'],
-    '32k': ['-DFM1_NATIVE_OUTPUT_32K=1', '-DFM1_NATIVE_OUTPUT_48K=0'],
-    '48k': ['-DFM1_NATIVE_OUTPUT_32K=0', '-DFM1_NATIVE_OUTPUT_48K=1'],
-    '44k-fb-mode-1 (tolerance)': ['-DFM1_NATIVE_OUTPUT_32K=0', '-DFM1_NATIVE_OUTPUT_48K=0', '-DBR_FILTER_FB_MODE=1'],
-    '44k-cube-split': ['-DFM1_NATIVE_OUTPUT_32K=0', '-DFM1_NATIVE_OUTPUT_48K=0', '-DBR_FILTER_CUBE_SPLIT=1'],
+    '44k': [],
+    '44k-fb-mode-1 (tolerance)': ['-DBR_FILTER_FB_MODE=1'],
+    '44k-cube-split': ['-DBR_FILTER_CUBE_SPLIT=1'],
 }
 
 def main():

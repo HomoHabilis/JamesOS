@@ -6,9 +6,9 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 out = ROOT / 'build/plaits-regression'
 out.mkdir(parents=True, exist_ok=True)
-source = subprocess.check_output(['git', 'show', 'HEAD:firmware/plaits/plaits_c_api.cc'], cwd=ROOT, text=True)
-source = source.replace('#include "../hal/fm1_audio_rate.h"',
-                        f'#include "{ROOT / "firmware/hal/fm1_audio_rate.h"}"')
+# firmware/plaits is the Plaits package (a git submodule): the baseline is its committed voice interface.
+# Its includes resolve through -Ifirmware/plaits, so the copy needs no rewriting.
+source = subprocess.check_output(['git', 'show', 'HEAD:plaits_c_api.cc'], cwd=ROOT / 'firmware/plaits', text=True)
 baseline = out / 'baseline.cc'
 baseline.write_text(source)
 flags = ['-std=c++14', '-O2', '-DTEST', '-ffp-contract=off', '-fno-exceptions', '-fno-rtti',

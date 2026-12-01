@@ -24,6 +24,8 @@ prefix = '''#include <stdint.h>
 #define FM1_FOREGROUND_DIAG89_WORDS 14u
 #define FM1_FOREGROUND_DIAG89_BYTES 56u
 #define SETTINGS_AT 0x1000u
+#include "START_NOTE_H"
+volatile fm1_start_note_t fm1_start_note;
 static uint32_t recovery_active, flash_ok;
 static struct { uint32_t magic,count,vec,pc,dbg,uptime_ms; } fm1_crash;
 static struct { uint32_t p3_rst,rst_src,wdt_con; } fm1_boot;
@@ -50,6 +52,12 @@ static void fm1_foreground_journal_snapshot_reply(uint32_t out[14]) { memset(out
 test = '''
 int main(void) {
   uint8_t reply[128], read[3]={3,0,1}, bad[3]={255,15,2}; uint32_t n;
+  /* 0xB1, every build level: the start record, packed as start_note.h says */
+  recovery_active=1u;
+  fm1_start_note.version=1u; fm1_start_note.rescue=FM1_START_RESCUE_POWER; fm1_start_note.regs[10]=0x20u;
+  assert(fm1_rescue_command(0xb1u,0,0,reply,&n)&&n==FM1_START_NOTE_BYTES&&reply[0]==1u&&reply[1]==1u&&reply[18]==0x20u);
+  assert(!fm1_rescue_command(0xb1u,read,3,reply,&n));
+  recovery_active=0u; assert(!fm1_rescue_command(0xb1u,0,0,reply,&n));
   assert(!fm1_rescue_command(0xa2u,0,0,reply,&n));
   recovery_active=flash_ok=1u;
   assert(fm1_rescue_command(0xa2u,0,0,reply,&n)&&n==5u&&reply[4]==1u);
@@ -75,11 +83,11 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='jamesos-rescue-') as tmp:
     path = Path(tmp) / 'rescue.c'
-    path.write_text(prefix + function + test)
+    path.write_text(prefix.replace('START_NOTE_H', str(root / 'firmware/src/start_note.h')) + function + test)
     for mode in (0, 1):
         exe = Path(tmp) / str(mode)
         subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-Wno-unused-function', '-Wno-unused-variable',
                         f'-DFM1_DEVELOPMENT_DIAGNOSTICS={mode}', str(path), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-print('PASS: rescue identity, bounded settings read, fault records and diagnostic selection')
+print('PASS: rescue identity, start record, bounded settings read, fault records and diagnostic selection')

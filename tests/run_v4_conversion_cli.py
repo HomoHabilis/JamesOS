@@ -100,7 +100,7 @@ def main():
         subprocess.run([sys.executable, 'tools/project_v4_to_v5.py', '--helper-dir', helpers, str(raw), str(mapped)],
                        cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
         session = unpack_psc(mapped.read_bytes())[24:24 + 3584]
-        assert session[4:6] == b'\x14\x00'
+        assert session[4:6] == b'\x16\x00'   # session v22
         # Newly introduced LPG gate lengths default to OFF for legacy songs.
         assert all((session[565 + 2 * track] >> 3) == 0 for track in range(3))
         for part in range(4):

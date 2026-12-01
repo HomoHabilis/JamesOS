@@ -61,7 +61,7 @@ static void test_destinations(uint32_t preset)
             if (br_is_plaits(preset)) expected.pan = 96u;
             break;
         case BR_TARGET_DIST_SEND: expected.drive = 96u; break;
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
         case BR_TARGET_MODEL:
             if (br_is_plaits(preset)) expected.preset = BR_FIRST_PLAITS + 6u;
             break;
@@ -147,7 +147,7 @@ static void test_filter_envelope_patch(void)
     cfg.route[1]=(br_route_config_t){BR_SOURCE_ENV,BR_TARGET_LEVEL,-8,1u};base.level=64;
     EFFECTIVE();assert(pitch==0 && out.timbre==80 && out.level==56);
     /* An unavailable saved destination must not disconnect the filter. */
-    base.preset=BR_KIT_BRAIDS;cfg.target=BR_TARGET_FILTER;
+    base.preset=BR_KIT_PLAITS;cfg.target=BR_TARGET_FILTER;
     cfg.route[0]=(br_route_config_t){BR_SOURCE_ENV,BR_TARGET_OUTPUT,16,1u};
     cfg.route[1].enabled=0;EFFECTIVE();assert(out.filter==52);
 #undef EFFECTIVE
@@ -155,11 +155,11 @@ static void test_filter_envelope_patch(void)
 
 static void test_filter_crossing_and_note_random(void)
 {
-    static const uint32_t presets[] = { BR_FIRST_PLAITS, BR_KIT_BRAIDS, BR_KIT_PLAITS };
+    static const uint32_t presets[] = { BR_FIRST_PLAITS, BR_KIT_PLAITS };
     static const uint32_t bases[] = { 0u, 20u, 63u, 64u, 100u, 127u };
     br_sound_t base, out; br_fx_config_t fx, result; br_mod_config_t cfg;
     br_mod_state_t state; int32_t pitch, lfo[BR_LFOS] = {0};
-    for (uint32_t p=0; p<3; ++p) for (uint32_t b=0; b<6; ++b) {
+    for (uint32_t p=0; p<2; ++p) for (uint32_t b=0; b<6; ++b) {
         br_preset_sound(presets[p], &base); base.filter=bases[b]; base.filter_env_depth=0;
         for (int32_t sign=-1; sign<=1; sign+=2) {
             int32_t x=(int32_t)bases[b]+sign*80;
@@ -197,8 +197,8 @@ static void test_added_target_routes(void)
         BR_TARGET_RELEASE, BR_TARGET_RESONANCE};
     br_sound_t base, out; br_fx_config_t fx, fxout; br_mod_config_t cfg;
     br_mod_state_t state; int32_t pitch;
-    static const uint32_t presets[] = {BR_FIRST_PLAITS, BR_KIT_BRAIDS, BR_KIT_PLAITS};
-    for (uint32_t preset = 0u; preset < 3u; ++preset) {
+    static const uint32_t presets[] = {BR_FIRST_PLAITS, BR_KIT_PLAITS};
+    for (uint32_t preset = 0u; preset < 2u; ++preset) {
         br_preset_sound(presets[preset], &base);
         base.attack = base.sustain = base.release = base.filter_resonance = 64u;
         for (uint32_t i=0; i<4u; ++i) {
@@ -265,7 +265,7 @@ static void test_menu(uint32_t preset, uint32_t expected_count)
     uint32_t part = br_is_kit(preset) ? BR_DRUM_PART : 0u;
     br_load_preset(part, preset); br_ui.part = part; br_ui.page = BR_PAGE_LFO; br_ui.screen[BR_PAGE_LFO] = 0u;
     assert(br_target_ui_count() == expected_count + (part == BR_DRUM_PART ? 0u : 4u)
-           + (BR_MODEL_MOD_EXPERIMENT && br_is_plaits(preset) ? 1u : 0u));
+           + (BR_MODEL_MOD && br_is_plaits(preset) ? 1u : 0u));
     uint32_t seen = 0u;
     for (uint32_t ordinal = 0u; ordinal < expected_count; ++ordinal) {
         uint32_t target = br_target_ui_value(ordinal);
@@ -288,7 +288,7 @@ static void test_menu(uint32_t preset, uint32_t expected_count)
             assert(stored == target);
             br_control_t c = br_control(knob);
             assert(c.high == (int32_t)expected_count - 1 + (!page && part != BR_DRUM_PART ? 4 : 0)
-                   + (BR_MODEL_MOD_EXPERIMENT && br_is_plaits(preset) ? 1 : 0) && c.value == (int32_t)ordinal);
+                   + (BR_MODEL_MOD && br_is_plaits(preset) ? 1 : 0) && c.value == (int32_t)ordinal);
             assert(!strcmp(c.text, br_target_ui_name(target)));
             if (page != 1u) {
                 /* HD parameter graphics (batch A, then br_target_widget):
@@ -303,7 +303,7 @@ static void test_menu(uint32_t preset, uint32_t expected_count)
                     BR_WIDGET_ADSR, BR_WIDGET_RESONANCE_TARGET, BR_WIDGET_ORBIT, BR_WIDGET_ORBIT,
                     BR_WIDGET_GATE, BR_WIDGET_TRACK_PAN, BR_WIDGET_SEND,
                     BR_WIDGET_ARP_MODE, BR_WIDGET_ARP_RATE, BR_WIDGET_OCTAVES, BR_WIDGET_ARP_GATE
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
                     , BR_WIDGET_POT
 #endif
                 };
@@ -374,7 +374,7 @@ static void test_global_patch_targets(void)
     }
     br_load_preset(0, BR_FIRST_PLAITS); br_ui.part=0;
     br_ui.page=BR_PAGE_LFO; br_ui.screen[BR_PAGE_LFO]=0;
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     assert(br_target_ui_ordinal(BR_TARGET_MODEL)==br_target_ui_ordinal(BR_TARGET_OUTPUT)+1u);
 #endif
     assert(br_target_ui_ordinal(BR_TARGET_DIST_SEND)+1u==br_target_ui_ordinal(BR_TARGET_DELAY));
@@ -391,7 +391,7 @@ static void test_global_patch_targets(void)
 static void test_patch_source_icons(void)
 {
     static const uint8_t order[] = {BR_SOURCE_OFF, BR_SOURCE_ENV, BR_SOURCE_AMP,
-        BR_SOURCE_LFO1, BR_SOURCE_LFO2, BR_SOURCE_GLOBAL_LFO, BR_SOURCE_VELOCITY,
+        BR_SOURCE_LFO1, BR_SOURCE_LFO2, BR_SOURCE_GLOBAL_LFO, BR_SOURCE_SONG_A, BR_SOURCE_SONG_B, BR_SOURCE_VELOCITY,
         BR_SOURCE_KEY, BR_SOURCE_GATE, BR_SOURCE_RANDOM, BR_SOURCE_NOTE_RANDOM,
         BR_SOURCE_LFO1_TRI, BR_SOURCE_LFO1_SQU, BR_SOURCE_LFO2_TRI,
         BR_SOURCE_LFO2_SQU, BR_SOURCE_OSC, BR_SOURCE_MIX};
@@ -410,7 +410,8 @@ static void test_patch_source_icons(void)
         BR_WIDGET_PATCH_OFF, BR_WIDGET_FOLLOWER, BR_WIDGET_FOLLOWER, BR_WIDGET_ADSR,
         BR_WIDGET_ADSR, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_TOGGLE,
         BR_WIDGET_VELOCITY, BR_WIDGET_KEYTRACK, BR_WIDGET_WAVE,
-        BR_WIDGET_GATE_SOURCE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE
+        BR_WIDGET_GATE_SOURCE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE, BR_WIDGET_WAVE,
+        BR_WIDGET_VELOCITY, BR_WIDGET_VELOCITY   /* SONG A, SONG B */
     };
     br_load_preset(0,BR_FIRST_PLAITS);br_ui.part=0;br_ui.page=BR_PAGE_ROUTE;
     br_part[0].mod.lfo[0].wave=BR_WAVE_TRIANGLE;
@@ -476,7 +477,7 @@ static void test_saved_ids(void)
 static void test_page_headings_and_attenuverters(void)
 {
     static const struct { uint32_t page, screen; const char *title; } cases[] = {
-        {BR_PAGE_FX,0,"FX / SENDS"},{BR_PAGE_FX,1,"FX / DRIVE"},{BR_PAGE_FX,2,"FX / DELAY"},{BR_PAGE_FX,3,"FX / MOD"},{BR_PAGE_FX,4,"FX / REVERB"},
+        {BR_PAGE_FX,0,"FX / SENDS"},{BR_PAGE_FX,1,"FX / DRIVE"},{BR_PAGE_FX,2,"FX / MOD"},{BR_PAGE_FX,3,"FX / DELAY"},{BR_PAGE_FX,4,"FX / REVERB"},
         {BR_PAGE_PATTERN,0,"ARP"},
         {BR_PAGE_SEQ,0,"SEQUENCER"},{BR_PAGE_MIX,0,"MIXER"},{BR_PAGE_MIX,1,"GLOBAL / FILTER"},
         {BR_PAGE_MIX,2,"TEMPO"},{BR_PAGE_MIX,3,"GLOBAL / PAN"},{BR_PAGE_MIX,4,"COMPRESSOR"},
@@ -496,7 +497,7 @@ static void test_page_headings_and_attenuverters(void)
     /* HD: the perform graph draws RESONANCE, so the slot falls through to the plain POT. */
     assert(br_control_widget(1u,&resonance)==BR_WIDGET_POT);
     br_ui.page=BR_PAGE_LFO;assert(br_screen_count()==3u);
-    br_ui.page=BR_PAGE_HOME;assert(br_screen_count()==4u);
+    br_ui.page=BR_PAGE_HOME;assert(br_screen_count()==(BR_PRODUCT_SMK37 ? 7u : 4u));
     br_ui.page=BR_PAGE_HOME;br_ui.screen[BR_PAGE_HOME]=2u;
     br_part[0].sound.timbre_mod=64u;br_part[0].sound.fm_mod=64u;br_part[0].sound.morph_mod=64u;
     br_route_config_t before=br_part[0].mod.route[0];
@@ -551,28 +552,16 @@ static void test_panel_jacks(void)
         uint32_t base_step, fast_step, slow_step;
         br_module_defaults(&cfg, &fx); cfg.target = BR_TARGET_OFF; cfg.lfo[0].rate = 64u;
         br_mod_init(&a, 1u); br_mod_init(&b, 1u); br_mod_init(&c2, 1u);
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-        br_mod_advance(&a, &cfg, 256u, 0u);
-#else
         br_mod_advance(&a, &cfg, 256u);
-#endif
         base_step = a.phase[0];
         cfg.route[0] = (br_route_config_t){BR_SOURCE_VELOCITY, BR_TARGET_LFO1_RATE, 40, 1u};
         b.velocity = 127u; br_mod_effective(&b, &cfg, &base, &fx, 0, &out, &fxout, &pitch);
         assert(b.lfo_rate_mod[0] == 40 * 256 && b.lfo_rate_mod[1] == 0);   /* Q8 knob units */
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-        br_mod_advance(&b, &cfg, 256u, 1u);
-#else
         br_mod_advance(&b, &cfg, 256u);
-#endif
         fast_step = b.phase[0];
         cfg.route[0].amount = -40;
         c2.velocity = 127u; br_mod_effective(&c2, &cfg, &base, &fx, 0, &out, &fxout, &pitch);
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-        br_mod_advance(&c2, &cfg, 256u, 2u);
-#else
         br_mod_advance(&c2, &cfg, 256u);
-#endif
         slow_step = c2.phase[0];
         assert(fast_step > base_step && slow_step < base_step && c2.phase[1] != 0u);
         cfg.route[0].enabled = 0u; br_mod_effective(&b, &cfg, &base, &fx, 0, &out, &fxout, &pitch);
@@ -600,8 +589,8 @@ int main(void)
 {
     assert(!strcmp(br_source_name[BR_SOURCE_RANDOM], "RANDOM"));
     br_app_init(); fm1_ms = 2000u; br_ui.message_until = 0u;
-    const uint32_t presets[] = {BR_FIRST_PLAITS, BR_KIT_BRAIDS, BR_KIT_PLAITS};
-    for (uint32_t i = 0; i < 3u; ++i) test_destinations(presets[i]);
+    const uint32_t presets[] = {BR_FIRST_PLAITS, BR_KIT_PLAITS};
+    for (uint32_t i = 0; i < 2u; ++i) test_destinations(presets[i]);
 #ifndef MOD_TARGET_BASELINE_DSP
     test_filter_envelope_patch();
     test_filter_crossing_and_note_random();
@@ -610,7 +599,7 @@ int main(void)
     test_kit_filter_depth_text();
     for (uint32_t preset = BR_FIRST_PLAITS; preset < BR_FIRST_PLAITS + BR_PLAITS_MODEL_COUNT; ++preset)
         test_menu(preset, 20u);
-    test_menu(BR_KIT_BRAIDS, 18u); test_menu(BR_KIT_PLAITS, 19u);
+    test_menu(BR_KIT_PLAITS, 19u);
     test_global_patch_targets();
     test_patch_source_icons();
     test_saved_ids();

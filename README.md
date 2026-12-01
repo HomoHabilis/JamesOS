@@ -4,87 +4,82 @@
   <img src="assets/jamesos-start.png" alt="JamesOS" width="200">
 </p>
 
-JamesOS is independent, open-source firmware for the **M-VAVE FM-1**. It combines three synth tracks, a four-lane drum kit, a sequencer and a song arranger in one instrument. **JamesOS-K** brings the same sounds and workflow to the **M-VAVE SMK-37 Pro**.
+JamesOS is independent, open-source firmware for the **M-VAVE FM-1**. It turns the FM-1 into a complete groovebox: polyphonic synths, a drum kit, and a sequencer and song arranger that carry a song from the first loop to the last bar. **JamesOS-K** brings the same sounds and workflow to **SMK-37 family keyboards**, such as the M-VAVE SMK-37 Pro.
 
 A [Gjelly](https://gjelly.com/JamesOS) project by Aaron Grando, a.k.a. James Os.
 
-**[Install or update](https://gjelly.com/JamesOS/install)** · **[FM-1 manual](https://gjelly.com/JamesOS/manual)** · **[SMK-37 Pro manual](https://gjelly.com/JamesOS/manual-k)** · **[Project Editor](https://gjelly.com/editor)**
+**[Install or update](https://gjelly.com/JamesOS/install)** · **[FM-1 manual](https://gjelly.com/JamesOS/manual)** · **[SMK-37 Pro manual](https://gjelly.com/JamesOS/manual-k)** · **[What's new](https://gjelly.com/JamesOS/whats-new)** · **[Command line](https://github.com/aarongrando/jamesos-cli)**
 
 ## Current release
 
-**1.0b · Build 3124 · November 21, 2026**
+**1.0 · Build 3536 · November 30, 2026**
 
 | Product | Device | Firmware identity |
 | --- | --- | --- |
-| JamesOS | M-VAVE FM-1 | `FM-1_9673124` |
-| JamesOS-K | M-VAVE SMK-37 Pro | `SMK-37 Pro_9653124` |
+| JamesOS | M-VAVE FM-1 | `FM-1_9673536` |
+| JamesOS-K | SMK-37 family keyboards | `SMK-37 Pro_9653536` |
 
-Both products share this source tree. Each has its own firmware package and control layout. The browser Project Editor currently supports the FM-1 only.
+Both products share this source tree. Each has its own firmware packages and control layout. The browser [Project Editor](https://gjelly.com/editor) works with the FM-1.
 
-[Release notes](docs/RELEASE-1.0b.md) · [Firmware and source downloads](https://github.com/aarongrando/JamesOS/releases/tag/v1.0b-build-3124)
+[Release notes](docs/RELEASE-1.0.md) · [Firmware and source downloads](https://github.com/aarongrando/JamesOS/releases/tag/v1.0)
 
-## Interface screenshots
-
-Screens rendered from the released **1.0b, build 3124** source for each device.
+## Screens
 
 ### JamesOS · FM-1
 
 <table>
   <tr>
-    <td align="center"><a href="docs/images/build-3124/fm1-home.png"><img src="docs/images/build-3124/fm1-home.png" alt="JamesOS · FM-1: sound controls" width="320"></a><br>Sound controls</td>
-    <td align="center"><a href="docs/images/build-3124/fm1-envelope.png"><img src="docs/images/build-3124/fm1-envelope.png" alt="JamesOS · FM-1: amplitude envelope" width="320"></a><br>Amplitude envelope</td>
+    <td align="center"><a href="docs/images/1.0/fm1-chord-step.png"><img src="docs/images/1.0/fm1-chord-step.png" alt="JamesOS · FM-1: a step that holds a chord" width="320"></a><br>A chord on a step</td>
+    <td align="center"><a href="docs/images/1.0/fm1-block.png"><img src="docs/images/1.0/fm1-block.png" alt="JamesOS · FM-1: the arranger's BLOCK screen" width="320"></a><br>BLOCK in the arranger</td>
   </tr>
   <tr>
-    <td align="center"><a href="docs/images/build-3124/fm1-mixer.png"><img src="docs/images/build-3124/fm1-mixer.png" alt="JamesOS · FM-1: track mixer" width="320"></a><br>Track mixer</td>
-    <td align="center"><a href="docs/images/build-3124/fm1-drum-sequencer.png"><img src="docs/images/build-3124/fm1-drum-sequencer.png" alt="JamesOS · FM-1: drum sequencer" width="320"></a><br>Drum sequencer</td>
+    <td align="center"><a href="docs/images/1.0/fm1-lfo-sync.png"><img src="docs/images/1.0/fm1-lfo-sync.png" alt="JamesOS · FM-1: an LFO synced to one bar" width="320"></a><br>An LFO synced to one bar</td>
+    <td align="center"><a href="docs/images/1.0/fm1-punch.png"><img src="docs/images/1.0/fm1-punch.png" alt="JamesOS · FM-1: punch effects in the LOOP 1/4 mode" width="320"></a><br>Punch effects</td>
   </tr>
 </table>
 
-### JamesOS-K · SMK-37 Pro
+### JamesOS-K · SMK-37 family
 
 <table>
   <tr>
-    <td align="center"><a href="docs/images/build-3124/smk37-home.png"><img src="docs/images/build-3124/smk37-home.png" alt="JamesOS-K · SMK-37 Pro: sound controls" width="320"></a><br>Sound controls</td>
-    <td align="center"><a href="docs/images/build-3124/smk37-envelope.png"><img src="docs/images/build-3124/smk37-envelope.png" alt="JamesOS-K · SMK-37 Pro: amplitude envelope" width="320"></a><br>Amplitude envelope</td>
+    <td align="center"><a href="docs/images/1.0/smk37-home.png"><img src="docs/images/1.0/smk37-home.png" alt="JamesOS-K: sound controls" width="320"></a><br>Sound controls</td>
+    <td align="center"><a href="docs/images/1.0/smk37-chord.png"><img src="docs/images/1.0/smk37-chord.png" alt="JamesOS-K: the CHORD screen" width="320"></a><br>Chord mode</td>
   </tr>
   <tr>
-    <td align="center"><a href="docs/images/build-3124/smk37-pan.png"><img src="docs/images/build-3124/smk37-pan.png" alt="JamesOS-K · SMK-37 Pro: stereo panning" width="320"></a><br>Stereo panning</td>
-    <td align="center"><a href="docs/images/build-3124/smk37-step-editor.png"><img src="docs/images/build-3124/smk37-step-editor.png" alt="JamesOS-K · SMK-37 Pro: step editing with the keyboard" width="320"></a><br>Step editing with the keyboard</td>
+    <td align="center"><a href="docs/images/1.0/smk37-step-edit.png"><img src="docs/images/1.0/smk37-step-edit.png" alt="JamesOS-K: editing a held step" width="320"></a><br>Step editing</td>
+    <td align="center"><a href="docs/images/1.0/smk37-mixer.png"><img src="docs/images/1.0/smk37-mixer.png" alt="JamesOS-K: the mixer" width="320"></a><br>Mixer</td>
   </tr>
 </table>
 
 ## Make sounds, patterns and songs
 
-- **Synthesis:** 24 Plaits engines, 128 starting sounds, three synth tracks and a four-lane kit made with Plaits percussion.
-- **Sequencing:** patterns up to 64 steps, an arpeggiator, drum retrigger and a song arranger with up to 64 blocks.
-- **Polyphonic play:** play chords on a selected synth track while the sequencer is stopped. Voice count depends on the engine; starting playback returns to multitrack sequencing.
-- **Sound shaping:** track filters, envelopes, glide, two modulation patch slots per track, track LFOs and a global LFO.
-- **Effects and mixing:** drive, delay and modulation per track, shared reverb with individual sends, and master mix controls. Delay and reverb pre-delay can follow the tempo.
-- **Projects:** 12 named save slots, with file import, export and older-project conversion through the FM-1 Editor.
+- **Synthesis:** 24 Plaits engines, 128 starting sounds, three synth tracks and a four-lane drum kit made with Plaits percussion. The engines are published on their own as [JamesOS Plaits](https://github.com/aarongrando/jamesos-plaits).
+- **Polyphony:** every synth track can be polyphonic, while the sequence plays too, and a step can hold a chord of up to four notes. MPE controllers are supported. On SMK-37 family keyboards, Chord mode turns every key into a full chord.
+- **Patterns and songs:** patterns of up to 64 steps with conditions, an arpeggiator, drum retrigger, and a song arranger of up to 64 blocks. Each block can mute tracks, play a fill and carry two song values that your sounds can follow.
+- **Sound shaping:** track filters, envelopes, glide and a low-pass gate, two modulation patch slots per track, track LFOs and a global LFO. LFOs can follow the tempo.
+- **Effects and mixing:** drive and modulation per track, a shared delay and a shared reverb with sends, master mix controls, and punch effects to play a song live.
+- **Projects:** 12 named save slots. On the FM-1 the browser Editor backs up and restores project files.
+- **From your computer:** JCP, an open control protocol, and the [jamesos command line](https://github.com/aarongrando/jamesos-cli) read and edit a song while it plays, for you, a script or an AI assistant.
 - **Interface:** an HD display with control graphics, filter and envelope curves, and screen-reader support over USB MIDI.
 
-## What's new in build 3124
+## What's new in 1.0
 
-Chords with Polyphony enabled are fuller and louder, with clean peaks. Long releases play out fully, including on the FM BANK engines, and Polyphony can engage while a previous release is still sounding.
+Polyphony on every synth track, chords on a step, an arranger whose blocks have settings of their own, LFOs that lock to the tempo, a click track with a count-in, and punch effects with modes. On SMK-37 family keyboards, Chord mode and the main sound knobs under your hand on every page. Both products now start from [m-bootloader](https://github.com/jvitkauskas/m-bootloader) 3.0.
 
-The ARP page now shows an **ARP: ON** badge. On JamesOS-K, **KNOB BANK** returns to HOME from every page and menu. Hold a synth step pad and play a key to set that step's note.
-
-See the [release notes](docs/RELEASE-1.0b.md) for details.
+See the [release notes](docs/RELEASE-1.0.md) for details.
 
 ## Install or update
 
-1. Back up the projects you want to keep.
+1. Save your work into a named slot on the instrument.
 2. Open the [installer](https://gjelly.com/JamesOS/install) in Chrome or Edge on a desktop computer.
-3. Connect your instrument with a USB data cable and follow the installer.
-4. Keep it powered and connected until the update finishes and the instrument restarts.
+3. Connect your instrument with a USB data cable and follow the installer. It chooses the right package for your instrument.
+4. Keep it switched on and connected until the installer reports that it is done.
 
-Use the package selected for your device and its installed firmware. FM-1 and SMK-37 Pro packages are not interchangeable. Changing firmware can overwrite saved data; an interrupted update can leave the instrument unresponsive.
+1.0 installs over JamesOS 1.0b and over M-VAVE's original firmware. A first install also replaces the bootloader with m-bootloader 3.0, and the installer asks you to confirm first; after that it cannot put 1.0b back. Changing firmware can overwrite saved data, and an interrupted update can leave the instrument unresponsive.
 
 ### Existing projects
 
-Build 3124 updates 1.0b builds 3110, 3120, 3122 and 3123 while preserving projects, sounds and settings.
-
-Projects saved with **1.0a** need conversion in the [Editor](https://gjelly.com/editor). Download and keep the original, convert it, then import the result into an empty slot and listen to it. Conversion can change the sound or refuse incompatible data. Do not overwrite a slot marked **OLD FORMAT** before preserving its contents. Projects saved by 1.0b cannot be opened by 1.0a.
+The update keeps the saved projects where they are, and projects saved with 1.0b load in 1.0. Projects saved with 1.0 cannot be opened by 1.0b. An FM-1 coming from the original V16 firmware starts with twelve empty slots. An FM-1 that still runs 1.0a cannot take 1.0 directly: return it to the original firmware first.
 
 ## Accessibility
 
@@ -92,28 +87,31 @@ The [FM-1 Screen Reader](https://charlesvestal.github.io/fm1-reader/) reads page
 
 ## Known issues
 
-- When an external master starts clock and playback together, JamesOS can join two to three beats late.
+- The click track setting and the MPE track are not saved. Both are off at power-on.
+- The click has no count-in under an external MIDI clock.
+- With external clock, JamesOS can join two to three beats late if a master starts clock and playback together.
 - Tracks with different step rates can drift at some tempos.
 - Drum retrigger repeats can land up to 4.9 ms early.
 
-To [report a problem](https://github.com/aarongrando/JamesOS/issues), include your device, firmware build, steps to reproduce it and what happened.
+To [report a problem](https://github.com/aarongrando/JamesOS/issues), include your device, firmware build, the steps that lead to it and what happened.
 
 ## Build from source
 
-See [Build instructions](docs/BUILD.md) for the build-3124 distribution commands and host tests. Device builds require the JieLi Linux toolchain and the pinned AC79 SDK; macOS builds use Docker.
+See [Build instructions](docs/BUILD.md) for the build-3536 commands and the host tests. Both products are built with the open pi32v2 LLVM compiler and the pinned AC79 SDK. The Plaits engines are a git submodule: run `git submodule update --init firmware/plaits` after cloning.
 
 | Directory | Contents |
 | --- | --- |
-| `firmware/` | Application, loader, hardware support and synthesis libraries |
+| `firmware/` | Application, loader, hardware support and synthesis libraries; `firmware/plaits` is the [jamesos-plaits](https://github.com/aarongrando/jamesos-plaits) package |
 | `assets/` | Inputs for generated firmware data |
-| `tools/` | Build and device utilities |
+| `tools/` | Build, packaging and device utilities |
 | `tests/` | Host regression tests and comparison fixtures |
-| `docs/` | Current release instructions and component notices |
+| `web/` | The firmware built for the browser |
+| `docs/` | Build instructions, release notes and component notices |
 
 ## Licence and credits
 
-JamesOS firmware is **GPL-3.0-only**; see [LICENSE](LICENSE). Third-party components retain their own terms, listed in [Third-party notices](docs/legal/THIRD-PARTY-NOTICES.md).
+JamesOS firmware is **GPL-3.0-only**; see [LICENSE](LICENSE). Third-party components keep their own terms, listed in [Third-party notices](docs/legal/THIRD-PARTY-NOTICES.md).
 
-Built on [Dinghy](https://github.com/zvenson/dinghy) by zvenson and [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita and Hügelton Instruments, with [SLOOP](https://github.com/isod89/sloop-fm1) contributions. Plaits, Braids and stmlib are by Emilie Gillet and retain their MIT licences. JamesOS-K's SMK-37 Pro input and display support derive from M. Geisler's Felucca SMK-37 port. The HD interface uses Chakra Petch under the SIL Open Font License; see the [font notice](docs/legal/HD-FONT-NOTICE.md).
+Built on [Dinghy](https://github.com/zvenson/dinghy) by zvenson and [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita and Hügelton Instruments, with [SLOOP](https://github.com/isod89/sloop-fm1) contributions. The JamesOS Plaits package is GPL-3.0-only as a whole; the Plaits, Braids and stmlib files by Emilie Gillet keep their MIT notices. [m-bootloader](https://github.com/jvitkauskas/m-bootloader) is MIT. JamesOS-K's SMK-37 input and display support derive from M. Geisler's Felucca SMK-37 port. The HD interface uses Chakra Petch under the SIL Open Font License; see the [font notice](docs/legal/HD-FONT-NOTICE.md).
 
 JamesOS and JamesOS-K are independent community projects, unaffiliated with M-VAVE or Mutable Instruments.

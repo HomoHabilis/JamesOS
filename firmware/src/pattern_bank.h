@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef FM1_PATTERN_BANK_H
 #define FM1_PATTERN_BANK_H
-/* Host-only experiment. This is neither device integration nor a disk format. */
-#if defined(FM1_DEVICE) && (!defined(FM1_PATTERN_TARGET_EXPERIMENT) || !FM1_PATTERN_TARGET_EXPERIMENT)
+#if defined(FM1_DEVICE) && (!defined(FM1_PATTERN_TARGET) || !FM1_PATTERN_TARGET)
 #error "Experimental pattern bank cannot be used on device"
 #endif
 #include "pattern_snapshot.h"
@@ -53,6 +52,13 @@ int br_pattern_bank_copy(const br_pattern_bank *, unsigned source,
 int br_pattern_bank_paste(br_pattern_bank *, unsigned destination,
     br_pattern_snapshot *live, const br_pattern_snapshot *clipboard,
     uint8_t *encoded, size_t encoded_capacity);
+/* A stored (not active) pattern replaced by snapshot, for edits made while another pattern
+ * plays. live is not read. The store may grow only up to stored_limit: the arena less the
+ * worst-case size of the outgoing pattern, which a later switch must still find room for.
+ * A replacement no larger than the stored copy is always taken. FULL changes nothing. */
+size_t br_pattern_bank_stored_limit(const br_pattern_bank *);
+int br_pattern_bank_store(br_pattern_bank *, unsigned destination,
+    const br_pattern_snapshot *snapshot, uint8_t *encoded, size_t encoded_capacity);
 /* Optional compressed clipboard shares arena capacity. Failed copy/paste
  * leaves both patterns and previous clipboard unchanged. */
 int br_pattern_bank_clip_copy(br_pattern_bank *, unsigned source,

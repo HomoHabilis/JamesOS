@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#if !defined(BR_PATTERN_BANK_EXPERIMENT) || !BR_PATTERN_BANK_EXPERIMENT
+#if !defined(BR_PATTERN_BANK) || !BR_PATTERN_BANK
 #error "Pattern owner is an opt-in host-only experiment"
 #endif
 #include "pattern_owner.h"
 #include <string.h>
 
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 #define BR_PATTERN_POOL __attribute__((section(".pool")))
 #else
 #define BR_PATTERN_POOL
 #endif
-fm1_pattern_song br_ps_state BR_PATTERN_POOL;
+/* In ordinary .bss, not the pool: with per-block settings the arrangement is about 420 bytes and
+ * the pool has under 200 to spare (FM-1, LLVM build). */
+fm1_pattern_song br_ps_state;
 static br_pattern_bank bank BR_PATTERN_POOL;
 static br_pattern_snapshot *editable, *staging, *clipboard;
 static uint8_t *scratch;
@@ -18,7 +20,7 @@ static size_t scratch_size;
 static int (*quiescent)(void *);
 static void *quiescent_context;
 static int initialized, clipboard_valid, workspace_lent;
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
 static br_pattern_irq_publication *runtime_pub;
 static unsigned runtime_state, runtime_target, runtime_slot, runtime_fault;
 #define RUNTIME_BUSY() (runtime_state != 0u)
@@ -66,7 +68,7 @@ int br_ps_host_can_reset(void)
 {
     if(!ready() || RUNTIME_BUSY() || workspace_lent || bank.reserved || !editable ||
        !bank.arena || !bank.capacity || overlaps(&bank,sizeof bank,bank.arena,bank.capacity)) return 0;
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
     if(runtime_pub && (br_pattern_irq_edits_blocked() || br_pattern_irq_error())) return 0;
 #endif
     return 1;
@@ -78,7 +80,7 @@ int br_ps_host_reset(void)
     arena=bank.arena; capacity=bank.capacity;
     if(br_pattern_bank_init(&bank,arena,capacity)!=BR_BANK_OK) return 0;
     fm1_pattern_song_new(&br_ps_state, br_pattern_snapshot_bars(editable)); clipboard_valid=0;
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
     runtime_fault=0;
 #endif
     return 1;
@@ -121,7 +123,7 @@ int br_ps_host_adopt(const br_pattern_bank *source, const br_pattern_snapshot *a
     memcpy(editable,active,sizeof *editable);
     if(br_pattern_snapshot_apply(editable)) return 0;
     bank=*source; br_ps_state=*song; clipboard_valid=0;
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
     runtime_fault=0;
 #endif
     return 1;
@@ -161,7 +163,7 @@ int br_ps_host_adopt_copy(const br_pattern_bank *source, const br_pattern_snapsh
     memcpy(editable,active,sizeof *editable);
     (void)br_pattern_snapshot_apply(editable);
     br_ps_state=*song; clipboard_valid=0;
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
     runtime_fault=0;
 #endif
     return 1;
@@ -210,7 +212,50 @@ int br_ps_paste_pattern(uint32_t target)
     if(target==bank.active && br_pattern_snapshot_apply(editable)) return 0;
     br_ps_state.used=bank.used; return 1;
 }
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+void br_ps_stored_close(void)
+{
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
+    if(runtime_pub && runtime_pub->writer_slot!=BR_PATTERN_IRQ_NO_SLOT)
+        (void)br_pattern_irq_abandon(runtime_pub,runtime_pub->writer_slot);
+#endif
+}
+int br_ps_stored_open(uint32_t pattern, int create, br_pattern_snapshot **snapshot)
+{
+    br_pattern_snapshot *s=staging;
+    if(!initialized || RUNTIME_BUSY() || workspace_lent || bank.reserved || !snapshot ||
+       pattern>=FM1_PATTERN_COUNT || pattern==bank.active) return BR_PS_STORED_BUSY;
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
+    if(runtime_pub) {
+        /* The staging snapshot is the hand-over's slot: claim it as a switch would. */
+        unsigned slot;
+        if(runtime_fault || br_pattern_irq_error() || br_pattern_irq_edits_blocked()) return BR_PS_STORED_BUSY;
+        slot=br_pattern_irq_claim(runtime_pub); if(slot==BR_PATTERN_IRQ_NO_SLOT) return BR_PS_STORED_BUSY;
+        s=runtime_pub->slot[slot];
+    }
+#endif
+    if(!(bank.used&(1u<<pattern))) {
+        if(!create) { br_ps_stored_close(); return BR_PS_STORED_UNUSED; }
+        (void)br_pattern_snapshot_blank(s);
+    } else if(br_pattern_bank_copy(&bank,pattern,editable,s)!=BR_BANK_OK) {
+        br_ps_stored_close(); return BR_PS_STORED_FAULT;
+    }
+    *snapshot=s; return BR_PS_STORED_OK;
+}
+int br_ps_stored_commit(uint32_t pattern, const br_pattern_snapshot *snapshot)
+{
+    int r;
+    if(!initialized || RUNTIME_BUSY() || workspace_lent || pattern>=FM1_PATTERN_COUNT || pattern==bank.active)
+        return BR_PS_STORED_BUSY;
+    r=br_pattern_bank_store(&bank,pattern,snapshot,scratch,scratch_size);
+    if(r!=BR_BANK_OK) return r==BR_BANK_FULL ? BR_PS_STORED_FULL : BR_PS_STORED_FAULT;
+    br_ps_state.used=bank.used; return BR_PS_STORED_OK;
+}
+void br_ps_stored_usage(uint32_t *bytes, uint32_t *limit)
+{
+    if(bytes) *bytes=initialized ? (uint32_t)bank.size : 0u;
+    if(limit) *limit=initialized ? (uint32_t)br_pattern_bank_stored_limit(&bank) : 0u;
+}
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
 /* Host experiment only. Audio reads the immutable slot while foreground
  * copies globals; this requires an independently audited reader/writer gate. */
 int br_ps_runtime_bind(br_pattern_irq_publication *pub, br_pattern_snapshot *a,
@@ -268,6 +313,16 @@ static int runtime_failure(void)
     /* Stop requests are single-word foreground writes; the audio engine's
      * ordinary transport transition stops sounding sequencer voices. */
     br_playing=0; fm1_memory_publish_sync(); return -1;
+}
+/* An audio bar-clock error while no switch is in flight. The service below
+ * only looks at the error while a request is pending, so without this nobody
+ * reports it and every later switch (panel, chain, song) is refused until the
+ * unit restarts. Treat it as any other runtime failure: stop, then let the
+ * stopped reset clear it. Returns 1 when a reset is now needed. */
+int br_ps_runtime_idle_fault(void)
+{
+    if(!runtime_pub || runtime_state || !br_pattern_irq_error()) return 0;
+    (void)runtime_failure(); return 1;
 }
 int br_ps_runtime_service(void)
 {

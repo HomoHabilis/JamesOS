@@ -2,10 +2,6 @@
 #ifndef FM1_INSTRUMENT_SOFTCLIP_TABLE_H
 #define FM1_INSTRUMENT_SOFTCLIP_TABLE_H
 #include <stdint.h>
-#ifndef BR_FX_SOFTCLIP_TABLE
-#define BR_FX_SOFTCLIP_TABLE 1
-#endif
-#if BR_FX_SOFTCLIP_TABLE
 #ifndef BR_FX_TABLE_DATA
 #define BR_FX_TABLE_DATA
 #endif
@@ -45,5 +41,4 @@ static inline __attribute__((always_inline)) int32_t br_fx_softclip_table_bounde
     int32_t result = (int32_t)(a + (((b - a) * (m & 255u) + 128u) >> 8));
     return x < 0 ? -result : result;
 }
-#endif
 #endif

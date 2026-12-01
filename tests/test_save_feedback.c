@@ -1,8 +1,8 @@
 /* Exercise the real foreground UI with a delayed physical-display model. */
 #define DINGHY_HOST 1
 #define DINGHY_DEVICE_SAVE_TEST 1
-#define FM1_PATTERN_TARGET_EXPERIMENT 1
-#define FM1_PATTERN_PROJECT_TARGET_EXPERIMENT 1
+#define FM1_PATTERN_TARGET 1
+#define FM1_PATTERN_PROJECT_TARGET 1
 static void feedback_sync_test(void);
 #define ES_STORAGE_FEEDBACK_SYNC() feedback_sync_test()
 #define main host_unused_main
@@ -59,8 +59,8 @@ int main(void){
  es.mode=2;es.pending=2;es.choice=1;tap(BTN_SAVE);assert(inits==1&&!es.mode);
  /* Cancellation and failed preconditions never touch storage. */
  es.mode=2;es.pending=1;es.choice=2;tap(BTN_SAVE);assert(flushes==5);
- br_playing=1;assert(!es_write(0,"TEST"));assert(flushes==5);br_playing=0;
- save_result=PFS_FULL;es.current=0;es.mode=1;es.action=0;tap(BTN_SAVE);assert(saves==4 && !strcmp(es.error,"STORE FULL"));assert(!strcmp(br_ui.message,"STORE FULL"));
+ br_playing=1;assert(es_write(0,"TEST")&&!br_playing&&saves==4);   /* playing: SAVE stops the transport and saves */
+ save_result=PFS_FULL;es.current=0;es.mode=1;es.action=0;tap(BTN_SAVE);assert(saves==5 && !strcmp(es.error,"STORE FULL"));assert(!strcmp(br_ui.message,"STORE FULL"));
  /* With REC armed, directory scans and both existing/new-slot saves temporarily
   * disarm recording, then restore it on success and failure. */
  br_app_init(); fm1_ms=4000; es_project_boot_state=1; es.mode=1;
@@ -80,6 +80,8 @@ int main(void){
  es.mode=2; es.pending=2; init_result=PFS_FULL;
  { unsigned previous=inits; es_finish_pending(); assert(inits==previous+1 && br_recording && !strcmp(es.error,"STORE FULL")); }
  init_result=PFS_OK; br_playing=1;
- { unsigned previous=inits; es_finish_pending(); assert(inits==previous && br_recording && !strcmp(es.error,"STOP AND WAIT")); }
+ /* Playing: INIT stops the transport itself and goes ahead (owner, 28 Nov 2026: no "STOP AND WAIT"). */
+ es.mode=2; es.pending=2;
+ { unsigned previous=inits; es_finish_pending(); assert(inits==previous+1 && !br_playing && br_recording && !es.mode); }
  puts("SAVE and INIT preserve REC, and stopped INIT clears effect tails");return 0;
 }

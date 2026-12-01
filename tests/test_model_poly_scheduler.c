@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The experimental MODEL path through the real source-job queue. */
-#define BR_MODEL_MOD_EXPERIMENT 1
-#define BR_POLY_SCHEDULER_EXPERIMENT 1
+#define BR_MODEL_MOD 1
 #define main reconstruction_fixture_main
 #include "test_partial_frame_reconstruction.c"
 #undef main

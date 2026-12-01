@@ -14,8 +14,8 @@
 
 #define BLOCKS 140u
 static int32_t g_a[BLOCKS * BR_BLOCK * 2u], g_b[BLOCKS * BR_BLOCK * 2u];
-/* The drum track allows two kits (br_preset_allowed_on_part): Plaits (mode 4) and Braids (mode 1, the default). 808 and 909 are retired. */
-static const uint32_t presets[] = { BR_KIT_PLAITS, BR_KIT_BRAIDS };
+/* The drum track has one kit engine (br_preset_allowed_on_part): Plaits (mode 4). Braids, 808 and 909 are retired. */
+static const uint32_t presets[] = { BR_KIT_PLAITS };
 
 static void publish_masks(uint32_t mute)
 {

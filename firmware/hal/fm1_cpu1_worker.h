@@ -148,7 +148,7 @@ fm1_cpu1_worker_step(fm1_cpu1_worker_mailbox_t *m,
  * callbacks; no SysEx message can supply a function or context address. */
 void fm1_cpu1_worker_init_early(void);
 uint32_t fm1_cpu1_worker_available(void);
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 /* CPU0 foreground only: acquire returns 0 fenced, 1 busy, -1 fault.
  * The caller must independently gate the audio transaction. */
 int fm1_cpu1_worker_project_fence_acquire(void);

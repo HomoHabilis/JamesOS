@@ -93,7 +93,7 @@ int main(int argc, char **argv)
             br_draw_more = (uint8_t)br_draw_pass_with(br_draw);
         HD_CHECK(n < 400u && !memcmp(full, fb, sizeof full), "moving target sliced redraw matches full frame");
     }
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     br_ui.screen[BR_PAGE_LFO] = 0u; br_part[0].mod.lfo[0].target = BR_TARGET_MODEL;
     br_ui.redraw = 1u; br_draw();
     HD_CHECK(br_target_control_id(2u) == BR_TARGET_MODEL && br_target_ui_available(BR_TARGET_MODEL),

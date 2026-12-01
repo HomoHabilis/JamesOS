@@ -3,67 +3,13 @@
 #ifndef BR_COMPRESSOR_IMPLEMENTED
 #define BR_COMPRESSOR_IMPLEMENTED
 
-#ifndef BR_COMP_GAIN_POW_TABLE
-#define BR_COMP_GAIN_POW_TABLE 1
-#endif
-#ifndef BR_COMP_SLEW_RECIP_Q16
-#define BR_COMP_SLEW_RECIP_Q16 1
-#endif
-#ifndef BR_COMP_SLEW_RECIP_PRODUCT_REUSE
-#define BR_COMP_SLEW_RECIP_PRODUCT_REUSE 1
-#endif
-#if BR_COMP_SLEW_RECIP_PRODUCT_REUSE != 0 && BR_COMP_SLEW_RECIP_PRODUCT_REUSE != 1
-#error "BR_COMP_SLEW_RECIP_PRODUCT_REUSE must be 0 or 1"
-#endif
-#ifndef BR_COMP_MUL_Q15_SPLIT
-#define BR_COMP_MUL_Q15_SPLIT 0
-#endif
 #ifndef BR_COMP_GAIN_RATE8_DIV_SHIFT
 #define BR_COMP_GAIN_RATE8_DIV_SHIFT 1
 #endif
 #if BR_COMP_GAIN_RATE8_DIV_SHIFT != 0 && BR_COMP_GAIN_RATE8_DIV_SHIFT != 1
 #error "BR_COMP_GAIN_RATE8_DIV_SHIFT must be 0 or 1"
 #endif
-#ifndef BR_COMP_MUL_Q15_APPROX32
-#define BR_COMP_MUL_Q15_APPROX32 1
-#endif
-#if BR_COMP_MUL_Q15_APPROX32 != 0 && BR_COMP_MUL_Q15_APPROX32 != 1
-#error "BR_COMP_MUL_Q15_APPROX32 must be 0 or 1"
-#endif
-#if BR_COMP_MUL_Q15_APPROX32 && BR_COMP_MUL_Q15_SPLIT
-#error "BR_COMP_MUL_Q15_APPROX32 and BR_COMP_MUL_Q15_SPLIT are alternative fast paths"
-#endif
-#ifndef BR_COMP_INPLACE_TRACKS
-#define BR_COMP_INPLACE_TRACKS 1
-#endif
-#ifndef BR_COMP_GAIN_UPDATE_RATE4
-#define BR_COMP_GAIN_UPDATE_RATE4 0
-#endif
-#ifndef BR_COMP_GAIN_UPDATE_RATE2
-#define BR_COMP_GAIN_UPDATE_RATE2 0
-#endif
-#ifndef BR_COMP_GAIN_UPDATE_RATE8
-#define BR_COMP_GAIN_UPDATE_RATE8 1
-#endif
-#if BR_COMP_GAIN_RATE8_DIV_SHIFT && !BR_COMP_GAIN_UPDATE_RATE8
-#error "BR_COMP_GAIN_RATE8_DIV_SHIFT requires BR_COMP_GAIN_UPDATE_RATE8"
-#endif
-#ifndef BR_COMP_HOT_DIV_RECIP
-#define BR_COMP_HOT_DIV_RECIP 1
-#endif
-#ifndef BR_COMP_FULL_WET_FASTPATH
-#define BR_COMP_FULL_WET_FASTPATH 1
-#endif
-#if (BR_COMP_GAIN_UPDATE_RATE4 + BR_COMP_GAIN_UPDATE_RATE2 + BR_COMP_GAIN_UPDATE_RATE8) > 1
-#error "Select only one compressor gain update rate"
-#endif
-#if BR_COMP_GAIN_UPDATE_RATE4
-#define BR_COMP_GAIN_UPDATE_INTERVAL 4u
-#elif BR_COMP_GAIN_UPDATE_RATE2
-#define BR_COMP_GAIN_UPDATE_INTERVAL 2u
-#elif BR_COMP_GAIN_UPDATE_RATE8
 #define BR_COMP_GAIN_UPDATE_INTERVAL 8u
-#endif
 
 #ifdef BR_SPLIT_AUDIO
 volatile uint32_t br_comp_reduction_q15;
@@ -77,7 +23,6 @@ static uint32_t br_comp_initialized;
 static uint32_t br_comp_hold_left;
 static int32_t br_comp_envelope;
 static uint32_t br_comp_gain_q15 = 32768u;
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
 /* The detector/envelope remain sample-wise. Only the comparatively expensive
  * envelope-to-compression-gain curve is evaluated at the selected interval;
  * cached endpoints are interpolated sample-wise before the existing gain
@@ -87,12 +32,9 @@ static uint32_t br_comp_gain_target_to_q15 = 32768u;
 static uint32_t br_comp_gain_target_phase;
 static uint32_t br_comp_gain_target_valid;
 static uint32_t br_comp_gain_target_reseed = 1u;
-#endif
 static uint32_t br_comp_threshold_cached, br_comp_ratio_cached;
 static uint32_t br_comp_attack_cached, br_comp_release_cached, br_comp_hold_cached;
-#if BR_COMP_SLEW_RECIP_Q16
 static uint32_t br_comp_attack_recip_q16, br_comp_release_recip_q16;
-#endif
 static uint32_t br_comp_makeup_cached;
 static uint32_t br_comp_threshold_recip_q24, br_comp_ratio_loss_q15;
 
@@ -122,7 +64,6 @@ static const uint16_t br_comp_log2_fraction_table[17] BR_COMP_TABLE_DATA = {
       0u,  22u,  44u,  63u,  82u, 100u, 118u, 134u, 150u,
     165u, 179u, 193u, 207u, 220u, 232u, 244u, 256u
 };
-#if BR_COMP_GAIN_POW_TABLE
 /* Results of the existing Q15 binary-power loop for 10^(-dB/20), dB 0..57.
  * The maximum runtime attenuation is 57 dB (threshold >= 130 Q15, detector
  * <= 131068, ratio <= 20:1). Keep this selector independent because placing
@@ -137,7 +78,6 @@ static const uint16_t br_comp_gain_db_table[58] BR_COMP_TABLE_DATA = {
       128u,   114u,   101u,    90u,    80u,    72u,    64u,    57u,
        50u,    45u
 };
-#endif
 #undef BR_COMP_TABLE_DATA
 
 static inline __attribute__((always_inline)) uint32_t br_comp_clamp(uint32_t x, uint32_t hi)
@@ -193,13 +133,11 @@ static BR_FX_PREPARE_CODE void br_comp_snapshot(const br_compressor_config_t *pr
     after = provided ? before : br_master.revision;
     if (before != after || (after & 1u)) return;
     if (!br_comp_initialized || before != br_comp_cached_revision) {
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
         /* Control revisions take effect from an exact newly computed target;
          * interpolation resumes from that target on subsequent samples. */
         br_comp_gain_target_phase = 0u;
         br_comp_gain_target_valid = 0u;
         br_comp_gain_target_reseed = 1u;
-#endif
         uint32_t source = br_comp_clamp(c.source, BR_COMP_SOURCE_COUNT - 1u);
         if (br_comp_initialized && source != br_comp_source_key) {
             /* Never carry reduction learned from a formerly protected source. */
@@ -223,18 +161,14 @@ static BR_FX_PREPARE_CODE void br_comp_snapshot(const br_compressor_config_t *pr
         { uint32_t v = br_comp_clamp(br_comp_cached.attack, 127u);
           uint32_t square = v * v;
           br_comp_attack_cached = FS / 10000u + square * (FS / 10u - FS / 10000u) / 16129u;
-#if BR_COMP_SLEW_RECIP_Q16
           br_comp_attack_recip_q16 = (65536u / br_comp_attack_cached) +
               (65536u % br_comp_attack_cached != 0u);
-#endif
         }
         { uint32_t v = br_comp_clamp(br_comp_cached.release, 127u);
           uint32_t square = v * v;
           br_comp_release_cached = FS / 100u + square * (FS * 2u - FS / 100u) / 16129u;
-#if BR_COMP_SLEW_RECIP_Q16
           br_comp_release_recip_q16 = (65536u / br_comp_release_cached) +
               (65536u % br_comp_release_cached != 0u);
-#endif
         }
         { uint32_t v = br_comp_clamp(br_comp_cached.hold, 127u);
           br_comp_hold_cached = (v * v * (FS / 2u)) / 16129u; }
@@ -275,7 +209,6 @@ br_comp_div8_toward_zero(int32_t value)
 }
 #endif
 
-#if BR_COMP_HOT_DIV_RECIP
 /* Exact reciprocal quotient for /96. ceil(2^38 / 96) is exact for every
  * uint32 magnitude; the wide product maps to a native 32x32->64 multiply and
  * avoids signed overflow and implementation-defined shifts. Division by 127
@@ -302,7 +235,6 @@ static BR_FX_RAM_AUDIO int32_t br_comp_gain_slew96(int32_t current, int32_t targ
     if (!step && difference) step = difference > 0 ? 1 : -1;
     return current + step;
 }
-#endif
 
 static BR_FX_RAM_AUDIO int32_t br_comp_slew(int32_t current, int32_t target, uint32_t samples)
 {
@@ -314,7 +246,6 @@ static BR_FX_RAM_AUDIO int32_t br_comp_slew(int32_t current, int32_t target, uin
     return current + step;
 }
 
-#if BR_COMP_SLEW_RECIP_Q16
 /* Equivalent to signed division for the bounded detector range, without a
  * per-sample divide. ceil(2^16 / samples) overestimates the quotient by at
  * most two for |delta| <= 131068; correct that bounded error before sign. */
@@ -328,7 +259,6 @@ static BR_FX_RAM_AUDIO int32_t br_comp_slew_recip_q16(int32_t current,
     if (!samples || samples == 1u) return target;
     magnitude = (uint32_t)(d < 0 ? -d : d);
     step = (magnitude * reciprocal_q16) >> 16;
-#if BR_COMP_SLEW_RECIP_PRODUCT_REUSE
     {
         uint32_t product = step * samples;
         if (product > magnitude) {
@@ -337,18 +267,12 @@ static BR_FX_RAM_AUDIO int32_t br_comp_slew_recip_q16(int32_t current,
             if (product > magnitude) --step;
         }
     }
-#else
-    if (step * samples > magnitude) --step;
-    if (step * samples > magnitude) --step;
-#endif
     if (!step && d) step = 1u;
     return current + (d < 0 ? -(int32_t)step : (int32_t)step);
 }
-#endif
 
 static BR_FX_RAM_AUDIO int32_t br_comp_mul_q15(int32_t x, uint32_t q)
 {
-#if BR_COMP_MUL_Q15_APPROX32
     /* Deliberately floor negative products instead of rounding toward zero.
      * On this bounded branch, |x*q| <= 2^31, so the 32-bit product cannot
      * overflow; the fallback retains the complete original domain. */
@@ -356,19 +280,6 @@ static BR_FX_RAM_AUDIO int32_t br_comp_mul_q15(int32_t x, uint32_t q)
         int32_t product = x * (int32_t)q;
         return product >> 15;
     }
-#endif
-#if BR_COMP_MUL_Q15_SPLIT
-    /* Normal post-FX samples and compressor gains are tightly bounded. Split
-     * q at Q15 so the common path uses only 32-bit products; keep the general
-     * 64-bit path for unusual inputs or future gain ranges. The split is exact:
-     * floor(|x|*q/2^15) = |x|*(q>>15) + floor(|x|*(q&32767)/2^15). */
-    uint32_t magnitude = x < 0 ? 0u - (uint32_t)x : (uint32_t)x;
-    if (magnitude <= 131071u && q <= 524287u) {
-        uint32_t scaled = magnitude * (q >> 15) +
-            ((magnitude * (q & 32767u)) >> 15);
-        return x < 0 ? -(int32_t)scaled : (int32_t)scaled;
-    }
-#endif
     int64_t product = (int64_t)x * q;
     if (product < 0)
         return -(int32_t)(((uint64_t)(-product)) >> 15);
@@ -384,23 +295,19 @@ static void br_comp_init(void)
     br_comp_hold_left = 0u;
     br_comp_envelope = 0;
     br_comp_gain_q15 = 32768u;
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
     br_comp_gain_target_from_q15 = 32768u;
     br_comp_gain_target_to_q15 = 32768u;
     br_comp_gain_target_phase = 0u;
     br_comp_gain_target_valid = 0u;
     br_comp_gain_target_reseed = 1u;
-#endif
     br_comp_threshold_cached = 0u;
     br_comp_ratio_cached = 1u;
     br_comp_attack_cached = FS / 10000u;
     br_comp_release_cached = FS / 100u;
-#if BR_COMP_SLEW_RECIP_Q16
     br_comp_attack_recip_q16 = (65536u / (FS / 10000u)) +
         (65536u % (FS / 10000u) != 0u);
     br_comp_release_recip_q16 = (65536u / (FS / 100u)) +
         (65536u % (FS / 100u) != 0u);
-#endif
     br_comp_hold_cached = 0u;
     br_comp_makeup_cached = 32768u;
     br_comp_threshold_recip_q24 = 0u;
@@ -456,11 +363,9 @@ static BR_FX_RAM_AUDIO uint32_t br_comp_gain_for_coeff(uint32_t envelope,
     attenuation_q8 = (over_db_q8 * ratio_loss_q15) / 32768u;
     integer_db = attenuation_q8 / 256u;
     fraction = attenuation_q8 & 255u;
-#if BR_COMP_GAIN_POW_TABLE
     if (integer_db < sizeof br_comp_gain_db_table / sizeof br_comp_gain_db_table[0]) {
         gain = br_comp_gain_db_table[integer_db];
     } else
-#endif
     {
         power = 29196u;
         exponent = integer_db;
@@ -483,7 +388,6 @@ static BR_FX_RAM_AUDIO uint32_t br_comp_gain_for_level(uint32_t envelope, uint32
     return br_comp_gain_for_coeff(envelope, reciprocal, loss);
 }
 
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
 static BR_FX_RAM_AUDIO uint32_t br_comp_gain_target_rate_n(uint32_t envelope)
 {
     uint32_t position;
@@ -522,7 +426,6 @@ static BR_FX_RAM_AUDIO uint32_t br_comp_gain_target_rate_n(uint32_t envelope)
                           (int32_t)BR_COMP_GAIN_UPDATE_INTERVAL);
 #endif
 }
-#endif
 
 static BR_FX_RAM_AUDIO uint32_t br_comp_mix_gain(uint32_t compressed_q15, uint32_t makeup_q15,
                                 uint32_t mix)
@@ -530,17 +433,11 @@ static BR_FX_RAM_AUDIO uint32_t br_comp_mix_gain(uint32_t compressed_q15, uint32
     uint32_t wet_q15 = compressed_q15 * (makeup_q15 >> 15) +
         (compressed_q15 * (makeup_q15 & 32767u) >> 15);
     mix = br_comp_clamp(mix, 127u);
-#if BR_COMP_FULL_WET_FASTPATH
     /* At the fully-wet endpoint, (wet - unity) * 127 / 127 is exact and
      * returns wet directly. The selected mix is stable until the next block. */
     if (mix == 127u) return wet_q15;
-#endif
-#if BR_COMP_HOT_DIV_RECIP
     return (uint32_t)(32768 + br_fx_div127(
         ((int32_t)wet_q15 - 32768) * (int32_t)mix));
-#else
-    return (uint32_t)(32768 + ((int32_t)wet_q15 - 32768) * (int32_t)mix / 127);
-#endif
 }
 
 /* Tracks contain post-FX/post-pan samples. Keys are pre-mixer mono taps;
@@ -557,15 +454,13 @@ static BR_FX_PREPARE_CODE __attribute__((noinline)) void br_comp_reset_detector(
     br_comp_envelope = 0;
     br_comp_hold_left = 0;
     br_comp_gain_q15 = 32768u;
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
     br_comp_gain_target_phase = 0u;
     br_comp_gain_target_valid = 0u;
     br_comp_gain_target_reseed = 1u;
-#endif
     br_comp_reduction_q15 = 0;
 }
 
-#if BR_COMP_FINISH_SUM_FOLD && BR_COMP_INPLACE_TRACKS
+#if BR_COMP_FINISH_SUM_FOLD
 /* Split the detector/gain transition from per-track application so the
  * experimental finish path can apply this unchanged gain once to the sum. */
 static BR_FX_RAM_AUDIO uint32_t br_comp_next_mix_gain(int32_t detector,
@@ -575,47 +470,24 @@ static BR_FX_RAM_AUDIO uint32_t br_comp_next_mix_gain(int32_t detector,
     if (source != BR_COMP_ALL) detector = br_comp_div4_toward_zero(detector);
     if (detector > 131068) detector = 131068;
     if (detector > br_comp_envelope) {
-#if BR_COMP_SLEW_RECIP_Q16
         br_comp_envelope = br_comp_slew_recip_q16(br_comp_envelope, detector,
             br_comp_attack_cached, br_comp_attack_recip_q16);
-#else
-        br_comp_envelope = br_comp_slew(br_comp_envelope, detector, br_comp_attack_cached);
-#endif
         br_comp_hold_left = br_comp_hold_cached;
     } else if (br_comp_hold_left) {
         --br_comp_hold_left;
     } else {
-#if BR_COMP_SLEW_RECIP_Q16
         br_comp_envelope = br_comp_slew_recip_q16(br_comp_envelope, detector,
             br_comp_release_cached, br_comp_release_recip_q16);
-#else
-        br_comp_envelope = br_comp_slew(br_comp_envelope, detector, br_comp_release_cached);
-#endif
     }
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
     gain_q15 = br_comp_gain_target_rate_n((uint32_t)br_comp_envelope);
-#else
-    gain_q15 = br_comp_gain_for_coeff((uint32_t)br_comp_envelope,
-                                      br_comp_threshold_recip_q24,
-                                      br_comp_ratio_loss_q15);
-#endif
-#if BR_COMP_HOT_DIV_RECIP
     br_comp_gain_q15 = (uint32_t)br_comp_gain_slew96((int32_t)br_comp_gain_q15,
                                                      (int32_t)gain_q15);
-#else
-    br_comp_gain_q15 = (uint32_t)br_comp_slew((int32_t)br_comp_gain_q15,
-                                              (int32_t)gain_q15, 96u);
-#endif
     mix = br_comp_cached.mix;
     combined_q = br_comp_mix_gain(br_comp_gain_q15, br_comp_makeup_cached, mix);
     br_comp_reduction_q15 = 32768u - br_comp_gain_q15;
     return combined_q;
 }
 
-#ifndef BR_COMP_BLOCK_LOCAL_STATE
-#define BR_COMP_BLOCK_LOCAL_STATE 1
-#endif
-#if BR_COMP_BLOCK_LOCAL_STATE
 /* Block-local copy of the compressor detector/gain state and its cached
  * parameters. Each load or store of these globals costs about ten cycles on
  * this part, and the per-frame gain step touched roughly thirty of them. The
@@ -625,13 +497,9 @@ static BR_FX_RAM_AUDIO uint32_t br_comp_next_mix_gain(int32_t detector,
 typedef struct {
     int32_t envelope;
     uint32_t hold_left, gain_q15, reduction_q15;
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
     uint32_t target_from_q15, target_to_q15, target_phase, target_valid, target_reseed;
-#endif
     uint32_t attack, release, hold, makeup, mix, threshold_recip_q24, ratio_loss_q15;
-#if BR_COMP_SLEW_RECIP_Q16
     uint32_t attack_recip_q16, release_recip_q16;
-#endif
 } br_comp_local_t;
 
 static inline __attribute__((always_inline)) void br_comp_local_load(br_comp_local_t *l)
@@ -640,13 +508,11 @@ static inline __attribute__((always_inline)) void br_comp_local_load(br_comp_loc
     l->hold_left = br_comp_hold_left;
     l->gain_q15 = br_comp_gain_q15;
     l->reduction_q15 = br_comp_reduction_q15;
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
     l->target_from_q15 = br_comp_gain_target_from_q15;
     l->target_to_q15 = br_comp_gain_target_to_q15;
     l->target_phase = br_comp_gain_target_phase;
     l->target_valid = br_comp_gain_target_valid;
     l->target_reseed = br_comp_gain_target_reseed;
-#endif
     l->attack = br_comp_attack_cached;
     l->release = br_comp_release_cached;
     l->hold = br_comp_hold_cached;
@@ -654,10 +520,8 @@ static inline __attribute__((always_inline)) void br_comp_local_load(br_comp_loc
     l->mix = br_comp_cached.mix;
     l->threshold_recip_q24 = br_comp_threshold_recip_q24;
     l->ratio_loss_q15 = br_comp_ratio_loss_q15;
-#if BR_COMP_SLEW_RECIP_Q16
     l->attack_recip_q16 = br_comp_attack_recip_q16;
     l->release_recip_q16 = br_comp_release_recip_q16;
-#endif
 }
 
 static inline __attribute__((always_inline)) void br_comp_local_store(const br_comp_local_t *l)
@@ -666,16 +530,13 @@ static inline __attribute__((always_inline)) void br_comp_local_store(const br_c
     br_comp_hold_left = l->hold_left;
     br_comp_gain_q15 = l->gain_q15;
     br_comp_reduction_q15 = l->reduction_q15;
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
     br_comp_gain_target_from_q15 = l->target_from_q15;
     br_comp_gain_target_to_q15 = l->target_to_q15;
     br_comp_gain_target_phase = l->target_phase;
     br_comp_gain_target_valid = l->target_valid;
     br_comp_gain_target_reseed = l->target_reseed;
-#endif
 }
 
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
 static inline __attribute__((always_inline)) uint32_t br_comp_local_target(
     br_comp_local_t *l, uint32_t envelope)
 {
@@ -713,7 +574,6 @@ static inline __attribute__((always_inline)) uint32_t br_comp_local_target(
                           (int32_t)BR_COMP_GAIN_UPDATE_INTERVAL);
 #endif
 }
-#endif
 
 static inline __attribute__((always_inline)) uint32_t br_comp_local_next(
     br_comp_local_t *l, int32_t detector, uint32_t source)
@@ -722,39 +582,21 @@ static inline __attribute__((always_inline)) uint32_t br_comp_local_next(
     if (source != BR_COMP_ALL) detector = br_comp_div4_toward_zero(detector);
     if (detector > 131068) detector = 131068;
     if (detector > l->envelope) {
-#if BR_COMP_SLEW_RECIP_Q16
         l->envelope = br_comp_slew_recip_q16(l->envelope, detector,
             l->attack, l->attack_recip_q16);
-#else
-        l->envelope = br_comp_slew(l->envelope, detector, l->attack);
-#endif
         l->hold_left = l->hold;
     } else if (l->hold_left) {
         --l->hold_left;
     } else {
-#if BR_COMP_SLEW_RECIP_Q16
         l->envelope = br_comp_slew_recip_q16(l->envelope, detector,
             l->release, l->release_recip_q16);
-#else
-        l->envelope = br_comp_slew(l->envelope, detector, l->release);
-#endif
     }
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
     gain_q15 = br_comp_local_target(l, (uint32_t)l->envelope);
-#else
-    gain_q15 = br_comp_gain_for_coeff((uint32_t)l->envelope,
-                                      l->threshold_recip_q24, l->ratio_loss_q15);
-#endif
-#if BR_COMP_HOT_DIV_RECIP
     l->gain_q15 = (uint32_t)br_comp_gain_slew96((int32_t)l->gain_q15, (int32_t)gain_q15);
-#else
-    l->gain_q15 = (uint32_t)br_comp_slew((int32_t)l->gain_q15, (int32_t)gain_q15, 96u);
-#endif
     combined_q = br_comp_mix_gain(l->gain_q15, l->makeup, l->mix);
     l->reduction_q15 = 32768u - l->gain_q15;
     return combined_q;
 }
-#endif
 static BR_FX_RAM_AUDIO void br_comp_process_tracks(
     int32_t tracks[BR_PARTS][BR_BLOCK][2], uint32_t sample,
     int32_t key, uint32_t protected_part)
@@ -781,22 +623,13 @@ static BR_FX_RAM_AUDIO void br_comp_process_tracks(
     }
 }
 #else
-#if BR_COMP_INPLACE_TRACKS
 static BR_FX_RAM_AUDIO void br_comp_process_tracks(
     int32_t tracks[BR_PARTS][BR_BLOCK][2], uint32_t sample,
     int32_t key, uint32_t protected_part)
-#else
-static BR_FX_RAM_AUDIO void br_comp_process_tracks(int32_t tracks[BR_PARTS][2],
-                                   const int32_t keys[BR_PARTS])
-#endif
 {
     {
         int32_t detector = 0;
-#if BR_COMP_INPLACE_TRACKS
         uint32_t p, source = br_comp_cached.source;
-#else
-        uint32_t p, source = br_comp_cached.source, protected_part = 0u;
-#endif
         uint32_t gain_q15, mix, combined_q;
         /* The block caller enters only when the snapshotted compressor is
          * active. Bypass/reset is decided once in br_fx_prepare_block, so do
@@ -804,69 +637,36 @@ static BR_FX_RAM_AUDIO void br_comp_process_tracks(int32_t tracks[BR_PARTS][2],
         if (source == BR_COMP_ALL) {
             int32_t mix_l = 0, mix_r = 0;
             for (p = 0; p < BR_PARTS; ++p) {
-#if BR_COMP_INPLACE_TRACKS
                 mix_l += tracks[p][sample][0]; mix_r += tracks[p][sample][1];
-#else
-                mix_l += tracks[p][0]; mix_r += tracks[p][1];
-#endif
             }
             detector = br_comp_abs(mix_l);
             if (br_comp_abs(mix_r) > detector) detector = br_comp_abs(mix_r);
         } else {
-#if BR_COMP_INPLACE_TRACKS
             detector = br_comp_abs(key);
-#else
-            protected_part = br_comp_source_part(source);
-            detector = br_comp_abs(keys[protected_part]);
-#endif
         }
         if (source != BR_COMP_ALL) detector = br_comp_div4_toward_zero(detector);
         if (detector > 131068) detector = 131068;
 
         if (detector > br_comp_envelope) {
-#if BR_COMP_SLEW_RECIP_Q16
             br_comp_envelope = br_comp_slew_recip_q16(br_comp_envelope, detector,
                 br_comp_attack_cached, br_comp_attack_recip_q16);
-#else
-            br_comp_envelope = br_comp_slew(br_comp_envelope, detector, br_comp_attack_cached);
-#endif
             br_comp_hold_left = br_comp_hold_cached;
         } else if (br_comp_hold_left) {
             --br_comp_hold_left;
         } else {
-#if BR_COMP_SLEW_RECIP_Q16
             br_comp_envelope = br_comp_slew_recip_q16(br_comp_envelope, detector,
                 br_comp_release_cached, br_comp_release_recip_q16);
-#else
-            br_comp_envelope = br_comp_slew(br_comp_envelope, detector, br_comp_release_cached);
-#endif
         }
-#if BR_COMP_GAIN_UPDATE_RATE4 || BR_COMP_GAIN_UPDATE_RATE2 || BR_COMP_GAIN_UPDATE_RATE8
         gain_q15 = br_comp_gain_target_rate_n((uint32_t)br_comp_envelope);
-#else
-        gain_q15 = br_comp_gain_for_coeff((uint32_t)br_comp_envelope,
-                                          br_comp_threshold_recip_q24,
-                                          br_comp_ratio_loss_q15);
-#endif
-#if BR_COMP_HOT_DIV_RECIP
         br_comp_gain_q15 = (uint32_t)br_comp_gain_slew96((int32_t)br_comp_gain_q15,
                                                          (int32_t)gain_q15);
-#else
-        br_comp_gain_q15 = (uint32_t)br_comp_slew((int32_t)br_comp_gain_q15,
-                                                  (int32_t)gain_q15, 96u);
-#endif
         mix = br_comp_cached.mix;
         combined_q = br_comp_mix_gain(br_comp_gain_q15, br_comp_makeup_cached, mix);
         if (combined_q != 32768u) {
             for (p = 0; p < BR_PARTS; ++p)
                 if (source == BR_COMP_ALL || p != protected_part) {
-#if BR_COMP_INPLACE_TRACKS
                     tracks[p][sample][0] = br_comp_mul_q15(tracks[p][sample][0], combined_q);
                     tracks[p][sample][1] = br_comp_mul_q15(tracks[p][sample][1], combined_q);
-#else
-                    tracks[p][0] = br_comp_mul_q15(tracks[p][0], combined_q);
-                    tracks[p][1] = br_comp_mul_q15(tracks[p][1], combined_q);
-#endif
                 }
         }
         {

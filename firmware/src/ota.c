@@ -10,9 +10,10 @@
  *     then write the UPDATA_PARM record (flash 0xE4F00 + RAM 0x01C7FD88) and
  *     reset. The SPL runs the loader, which installs the package.
  * Nothing is committed before the host's "success"; any failure erases the
- * staging area and Felucca carries on.
+ * staging area and Felucca carries on. The runtime-clock experiment rejects
+ * the maker's boot-area writer before staging in both normal and rescue mode.
  *
- * The firmware (felucca.c) and the host test supply these hooks:
+ * The firmware and the host test supply these hooks:
  *   ota_wire_send(p, n)        one complete F0..F7 message to the host
  *   ota_frame_get(&p, &n)      next received SysEx (7-bit bytes between F0/F7), 0 if none
  *   ota_frame_done()           release it
@@ -169,6 +170,10 @@ static uint32_t ota_take(void)
     uint32_t n, d, s = 0, i;
     if (!ota_frame_get(&p, &n))
         return 0;
+#if BR_CAP_JCP
+    if (n >= 3u && p[0] == 0x7Du && p[1] == 0x4Au && p[2] == 0x43u)
+        return 0;                               /* a JCP request that arrived during this pass: JCP takes it next pass */
+#endif
     d = ota_unpack7(p, n, ota_dec, sizeof ota_dec);
     ota_frame_done();
     if (d < 7u || d > sizeof ota_dec || ota_dec[0] != 0 || ota_dec[1] != 0x59 || ota_rd24(ota_dec + 3) + 7u != d)
@@ -178,6 +183,20 @@ static uint32_t ota_take(void)
     if ((uint8_t)~s != ota_dec[d - 1u])
         return 0;
     return d;
+}
+
+/* inside an update session nothing else runs: a JCP frame is released and ignored, as before */
+static uint32_t ota_take_session(void)
+{
+#if BR_CAP_JCP
+    const uint8_t *p;
+    uint32_t n;
+    if (ota_frame_get(&p, &n) && n >= 3u && p[0] == 0x7Du && p[1] == 0x4Au && p[2] == 0x43u) {
+        ota_frame_done();
+        return 0;
+    }
+#endif
+    return ota_take();
 }
 
 /* main loop, outside a session: answer handshakes */
@@ -227,7 +246,7 @@ static int ota_read(uint32_t addr, uint8_t *dst, uint32_t len)
             return -1;
         for (t = ota_now_ms(); ota_now_ms() - t < 5000u;) {
             ota_idle();
-            d = ota_take();
+            d = ota_take_session();
             if (!d)
                 continue;
             if (d == 7u && ota_dec[2] == 0x11) {
@@ -355,8 +374,10 @@ static int ota_official_compatible(uint32_t off,uint32_t len,uint32_t want,uint8
     return c==want;
 }
 
-#if BR_PRODUCT_SMK37
+#if BR_PRODUCT_SMK37 || FM1_MBOOT_RUNTIME_396
 static uint8_t ota_stage_dirty;
+#endif
+#if BR_PRODUCT_SMK37
 static uint8_t ota_stage_official;               /* the staged loader is the official one */
 #endif
 
@@ -366,8 +387,10 @@ static int ota_stage(void)                       /* steps 1..6; 0 = host said su
     uint32_t i, n, ota_off, ota_len, fl_off, fl_len, fl_crc, c, len, own, official;
     int rc;
     /* 1. UFW header + entry list */
-#if BR_PRODUCT_SMK37
+#if BR_PRODUCT_SMK37 || FM1_MBOOT_RUNTIME_396
     ota_stage_dirty = 0;
+#endif
+#if BR_PRODUCT_SMK37
     ota_stage_official = 0;
 #endif
     ota_show(1, 0);
@@ -392,8 +415,13 @@ static int ota_stage(void)                       /* steps 1..6; 0 = host said su
         ota_len != len + 0x20u || len > OTA_AREA_LEN - 0x200u || ota_crc16(b + 0x22, 30, 0) != ota_rd16(b + 0x20) ||
         ota_rd32(b + 0x20 + 8) != 0x01C0A800u)
         return -7;
-#if BR_PRODUCT_SMK37 && defined(SMK37_UPDATES)
     official = ota_rd16(b) == OTA_LDR_HCRC && ota_rd16(b + 2) == OTA_LDR_DCRC && len == OTA_LDR_LEN;
+#if FM1_MBOOT_RUNTIME_396
+    /* This app supplies its own 396 MHz profile. Staging the vendor loader
+     * would replace the resident m-bootloader, including its recovery menu. */
+    if (official) return -7;
+#endif
+#if BR_PRODUCT_SMK37 && defined(SMK37_UPDATES)
     for (i = 0x48u, own = 0; i + 32u <= 0x48u + 64u && !own; i++)
         own = ota_memeq(b + i, (const uint8_t *)"FELUCCA-LOADER-1JAMESOS-K-SMK37!", 32u);
     if (own && ota_rd32(b + 0x20 + 4) > 0x14000u) return -7;
@@ -417,7 +445,6 @@ static int ota_stage(void)                       /* steps 1..6; 0 = host said su
         ota_stage_official = 1u;
     }
 #else
-    official = ota_rd16(b) == OTA_LDR_HCRC && ota_rd16(b + 2) == OTA_LDR_DCRC && len == OTA_LDR_LEN;
     for (i = 0x48, own = 0; i + 16u <= 0x48u + 64u && !own; i++)    /* first LZ4 literals: crt0_ldr.S */
         own = ota_memeq(b + i, (const uint8_t *)"FELUCCA-LOADER-1", 16) && ota_rd32(b + 0x20 + 4) <= 0x14000u;
     if (!official && !own)
@@ -432,14 +459,25 @@ static int ota_stage(void)                       /* steps 1..6; 0 = host said su
                 return -4;
             if (!ota_memeq(b, mine, 512)) mismatch=1;
         }
-        if (mismatch && !ota_official_compatible(fl_off,fl_len,fl_crc,b)) return -5;
+#ifndef BR_OTA_OFFICIAL_SAME_HEAD_TEST
+#define BR_OTA_OFFICIAL_SAME_HEAD_TEST 0
+#endif
+        if (!mismatch && !BR_OTA_OFFICIAL_SAME_HEAD_TEST) {
+            (void)ota_read(0xE0000002u, b, 8);
+            return -16;
+        }
+        if (!ota_official_compatible(fl_off,fl_len,fl_crc,b)) return -5;
     }
 #endif
     /* 4. stage the package's loader: erase, body, verify, head last */
     ota_show(3, 0);
+#if !FM1_MBOOT_RUNTIME_396
+    /* Head comparison and image checks may have reused b for an official loader.
+     * In the app-only build b still holds the loader header we just recognized. */
     if (ota_read(ota_off, b, 512))
         return -6;
-#if BR_PRODUCT_SMK37
+#endif
+#if BR_PRODUCT_SMK37 || FM1_MBOOT_RUNTIME_396
     ota_stage_dirty = 1u;
 #endif
     c = ota_rd16(b + 2);                                    /* outer dcrc of the body */
@@ -494,10 +532,11 @@ static int ota_session(void)
     ota_deadline = ota_now_ms() + 120000u;          /* step 1 normally takes ~5 s; a stalled host gives up after 2 min */
     rc = ota_stage();
     if (rc) {
-#if BR_PRODUCT_SMK37
+#if BR_PRODUCT_SMK37 || FM1_MBOOT_RUNTIME_396
         if (ota_stage_dirty) ota_unstage();
 #else
-        ota_unstage();
+        /* A same-head notice returns before staging and must leave flash untouched. */
+        if (rc != -16) ota_unstage();
 #endif
         ota_show(9, rc);
         return rc;

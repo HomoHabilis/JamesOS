@@ -22,9 +22,6 @@
  * of a polyphony build (BR_POLY_STANDARD_GRAPH, !br_poly_scheduler_enabled on the device). */
 #define BR_AUDIO_FUSION_JOB_TIMING_DIAG 0
 #define BR_AUDIO_FUSION_EWMA_SCHEDULER owner_known
-#ifndef BR_POLY_SUPPORT
-#define BR_POLY_SUPPORT 0
-#endif
 #ifndef TEST_POLY_SCHEDULER
 #define TEST_POLY_SCHEDULER 0
 #endif

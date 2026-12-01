@@ -5,8 +5,8 @@
 #include "instrument_poly_storage.h"
 #include "instrument_model_sweep.h"
 #include "../plaits/plaits_c_api.h"
-#ifndef BR_MODEL_MOD_EXPERIMENT
-#define BR_MODEL_MOD_EXPERIMENT 0
+#ifndef BR_MODEL_MOD
+#define BR_MODEL_MOD 0
 #endif
 
 /* Independent sound sources only: the audio engine must apply a separate
@@ -15,7 +15,7 @@ typedef struct {
     br_poly_allocator_t allocator;
     br_poly_storage_t storage;
     uint32_t model;
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     uint32_t voice_bytes;
     br_model_sweep_plan sweep;
     uint8_t voice_model[BR_POLY_VOICES];
@@ -37,13 +37,13 @@ BR_COLD_SIZE static inline int br_poly_source_init_capacity_count(br_poly_source
     memset(&next.allocator, 0, sizeof next.allocator);
     next.allocator.limit = (uint8_t)count;
     next.model = model;
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     next.voice_bytes = bytes;
     br_model_sweep_init(&next.sweep, (uint8_t)model);
     next.sweep.voice_count = (uint8_t)count;
 #endif
     for (unsigned i = 0; i < count; ++i) {
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
         next.voice_model[i] = (uint8_t)model;
 #endif
         if (!plaits_compact_state_init(next.storage.voice[i], bytes, capacity_model,
@@ -63,7 +63,7 @@ BR_COLD_SIZE static inline int br_poly_source_init_capacity(br_poly_source_t *s,
                                               extra, extra_bytes, BR_POLY_VOICES);
 }
 
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
 /* Request/select/commit are called by the audio owner outside worker jobs.
  * Preparation belongs to the selected voice's sole worker, after its prior
  * job completed and before rendering it. Commit only after that job joins.
@@ -103,7 +103,7 @@ static inline int br_poly_source_commit_model(br_poly_source_t *s, uint8_t voice
 
 static inline uint32_t br_poly_source_voice_model(const br_poly_source_t *s, uint8_t voice)
 {
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     return s->voice_model[voice];
 #else
     (void)voice;

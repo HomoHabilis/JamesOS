@@ -2,7 +2,7 @@
 """Compare original and fast-prefix kit code in one host process."""
 from pathlib import Path
 import os, re, subprocess, tempfile
-root=Path(__file__).resolve().parents[1];source=root/'firmware/plaits/plaits_kit_c_api.cc'
+root=Path(__file__).resolve().parents[1];source=root/'firmware/plaits_kit/plaits_kit_c_api.cc'
 flags=['-std=c++14','-O2','-fwrapv','-ffp-contract=off','-DTEST','-DBR_PLAITS_KIT_DEADLINE_TEST=1','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics','-Dstmlib=plaits_stmlib','-DFM1_NATIVE_OUTPUT_32K=0','-DFM1_NATIVE_OUTPUT_48K=0','-DBR_AUDIO_INTERNAL_BLOCK160=0','-DBR_AUDIO_INTERNAL_BLOCK256=1','-DPLAITS_INTERNAL_SAMPLE_RATE=44100','-DFM1_PLAITS_SOURCE_RATE_32K=0','-DFM1_PLAITS_SOURCE_RATE_44100=1','-DFM1_PLAITS_SOURCE_RATE_38400=0','-DFM1_PLAITS_SOURCE_RATE_48000=0','-DFM1_PLAITS_SRC_LAGRANGE4=0','-DFM1_PLAITS_SRC_FLOAT_PHASE_FRACTION=0','-DFM1_PLAITS_PHASE_LUT=0','-Ifirmware/plaits','-Ifirmware/src','-Ifirmware/plaits/upstream','-Ifirmware/braids/upstream']
 if os.environ.get('KIT_FP_RELAXED') == '1':
  flags += ['-ffp-contract=fast','-fno-signed-zeros','-fno-trapping-math','-fassociative-math']

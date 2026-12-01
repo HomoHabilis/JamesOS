@@ -114,7 +114,6 @@ static void selections(void)
 int main(void)
 {
     br_app_init();
-    assert(!strcmp(br_sound_name(BR_KIT_BRAIDS), "BRAIDS KIT"));
     assert(!strcmp(br_sound_name(BR_KIT_808), "80S KIT"));
     assert(!strcmp(br_sound_name(BR_KIT_909), "90S KIT"));
     assert(!strcmp(br_sound_name(BR_KIT_PLAITS), "PLAITS KIT"));

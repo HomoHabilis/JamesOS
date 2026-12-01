@@ -1,16 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Parameter graphics, batch B: effects and punch. HD only.
- * Guide: PARAM-GRAPHICS-BUILD.md. Designs D01 BLEND (kind BR_WIDGET_MIX,
- * drawn by bw_blend), D02 SEND, D07 DRIVE GAIN, D08 TONE, D09 ECHO TRAIN,
- * D10 ORBIT, D11 STEREO DEPTH, D12 REVERB TAIL, D32 LOOP LENGTH,
- * D34 PUNCH FILTER, D35 TREMOLO.
- * Owns: this file; bw_blend, bw_send, bw_drive_gain, bw_drive_tone
- * (bw_tone is taken: the colour helper), bw_echo, bw_orbit, bw_stereo_depth,
- * bw_tail, bw_loop_len, bw_punch_filter, bw_tremolo; br_param_widget_b,
- * br_param_variant_b, br_param_env_b, br_param_animated_b. May revive or
- * edit the HD bodies of bw_mix and bw_drive in instrument_widgets.c.
- * ORBIT and SEND/BLEND are also returned by batch A's target mapping.
- *
  * Included twice: from instrument_widgets.c for the drawing half, and from
  * instrument_ui.c (BR_PARAM_HOOKS defined) for the mapping hooks, which may
  * use every mapping helper defined above br_control_widget. */
@@ -88,7 +77,7 @@ static void bw_send(int32_t x, int32_t y, uint32_t s, uint32_t q, uint32_t varia
                     const uint32_t env[4], uint32_t phase)
 {
     int32_t px[17], py[17];
-    uint16_t col = variant == BR_SEND_REVERB ? BR_GLOBAL_ACC : BR_ACC;
+    uint16_t col = variant == BR_SEND_REVERB || (BR_FX_GLOBAL_DELAY && variant == BR_SEND_DELAY) ? BR_GLOBAL_ACC : BR_ACC;
     (void)s; (void)env; (void)phase;
     br_fx_icon(x + 23, y + 30, variant & 3u, hd_mix(BR_LINE, col, 64u + ((q * 193u) >> 7)));
     hd_line(x + 6, y + 14, x + 54, y + 14, BR_DIM);
@@ -346,15 +335,16 @@ static void bw_pre_delay(int32_t x, int32_t y, uint32_t s, uint32_t q, uint32_t 
  * punch pages. HOME OSC MIX and COMP MIX keep kind MIX (variant below). */
 static uint32_t br_param_widget_b(uint32_t k, const br_control_t *c)
 {
-    static const uint8_t fx[4][2] = {{BR_WIDGET_DRIVE_GAIN, BR_WIDGET_TONE}, {BR_WIDGET_NONE, BR_WIDGET_ECHO},
-                                     {BR_WIDGET_ORBIT, BR_WIDGET_STEREO_DEPTH}, {BR_WIDGET_NONE, BR_WIDGET_TAIL}};
-    static const uint8_t own[4] = {BR_WIDGET_DRIVE_BIAS, BR_WIDGET_TONE, BR_WIDGET_MOD_FEEDBACK, BR_WIDGET_PRE_DELAY}   /* DELAY TONE shares the drive TONE picture */;
+    /* In screen order: DRIVE, MOD, DELAY, REVERB. */
+    static const uint8_t fx[4][2] = {{BR_WIDGET_DRIVE_GAIN, BR_WIDGET_TONE}, {BR_WIDGET_ORBIT, BR_WIDGET_STEREO_DEPTH},
+                                     {BR_WIDGET_NONE, BR_WIDGET_ECHO}, {BR_WIDGET_NONE, BR_WIDGET_TAIL}};
+    static const uint8_t own[4] = {BR_WIDGET_DRIVE_BIAS, BR_WIDGET_MOD_FEEDBACK, BR_WIDGET_TONE, BR_WIDGET_PRE_DELAY}   /* DELAY TONE shares the drive TONE picture */;
     static const uint8_t punch[4] = {BR_WIDGET_LOOP_LEN, BR_WIDGET_ECHO, BR_WIDGET_PUNCH_FILTER, BR_WIDGET_TREMOLO};
     uint32_t page = br_ui.screen[br_ui.page];
     (void)c;
     if (br_ui.page == BR_PAGE_FX && page != BR_FX_SENDS && k)    /* knob 4: each effect's own parameter */
         return k == 3u ? own[page - 1u] : fx[page - 1u][k - 1u];
-    if (br_ui.page == BR_PAGE_PUNCH && (!page || k)) return punch[k];
+    if (br_ui.page == BR_PAGE_PUNCH && k) return punch[k];   /* knob 1 is blank */
     return BR_WIDGET_NONE;
 }
 /* Every MIX slot (OSC MIX, its target, COMP MIX); this batch's slots. A
@@ -364,9 +354,11 @@ static uint32_t br_param_variant_b(uint32_t k, const br_control_t *c, uint32_t k
     uint32_t page = br_ui.screen[br_ui.page];
     if (kind == BR_WIDGET_MIX) return BR_BLEND_OSC;
     if (br_ui.page == BR_PAGE_PUNCH) {
-        const uint8_t *u = (const uint8_t *)&br_punch_cfg;   /* loop, echo time, filter shape, tremolo rate */
+        /* loop, echo time, filter shape, tremolo rate: the running effect shows its live mode */
+        br_punch_cfg_t live = br_punch_live_cfg(&br_punch_cfg, br_punch_effect, br_punch_mode);
+        const uint8_t *u = (const uint8_t *)&live;
         return (uint32_t)u[0] | (uint32_t)u[1] << 8 | (uint32_t)u[2] << 16 | (uint32_t)u[3] << 24 |
-            PGB_PUNCH | (page ? PGB_PAGE2 : 0u) | (uint32_t)(br_punch_cfg.trem_depth & 31u) << 10;
+            PGB_PUNCH | PGB_PAGE2 | (uint32_t)(br_punch_cfg.trem_depth & 31u) << 10;
     }
     if (br_ui.page != BR_PAGE_FX || kind < BR_WIDGET_SEND || (kind > BR_WIDGET_TAIL && kind < BR_WIDGET_DRIVE_BIAS))
         return BR_PARAM_UNHANDLED;

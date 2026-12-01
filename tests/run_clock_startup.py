@@ -84,6 +84,7 @@ print("Startup hold, TIMER4, P33, recovery and loader source order: passed" +
 with tempfile.TemporaryDirectory(prefix="fm1-clock-startup-") as tmp:
     for name, defines in (("test_fm1_time_init", []),
                           ("test_fm1_time_init", ["-DFELUCCA_LOADER=1"]),
+                          ("gpcnt_clock_measure_test", []),
                           ("test_lcd_crystal_wait", [])):
         target = Path(tmp) / name
         subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",

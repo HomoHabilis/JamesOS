@@ -1,7 +1,6 @@
 /* Included by platform.c after the flash/cache hardware helpers. */
 #ifndef FM1_CPU1_CACHE_START_H
 #define FM1_CPU1_CACHE_START_H
-#if FM1_C1_ICACHE_XIP_TRAMPOLINE
 /* SDK evidence: the AC79 SDK's global `icache_flush` at 0x1c0106c rounds its
  * pointer down and length up to 32-byte lines, waits for CACHE_CON bit 14,
  * then issues `csync; flushinv [addr]; csync` and waits again per line. The
@@ -50,5 +49,4 @@ static void fm1_cpu1_worker_xip_cache_trampoline(void)
                      "reti = fm1_cpu1_worker_xip_cache_helper\n\t"
                      "rti\n\t");
 }
-#endif
 #endif

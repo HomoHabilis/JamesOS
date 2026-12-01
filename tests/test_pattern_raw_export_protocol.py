@@ -14,7 +14,7 @@ preamble=r'''
 #include <assert.h>
 #include <stdio.h>
 #include "pattern_sha256.h"
-#define FM1_PATTERN_RAW_EXPORT_EXPERIMENT 1
+#define FM1_PATTERN_RAW_EXPORT 1
 #define PS_NAME_BYTES 13u
 #define PPS_MAX_PAYLOAD 3584u
 #define PFS_OK 0

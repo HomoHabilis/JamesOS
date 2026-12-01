@@ -206,7 +206,7 @@ static void rd_hello(void)
     rd_msg_t m;
     rd_begin(&m);
 #ifdef FELUCCA_ID
-    rd_put(&m, APP_NAME " " APP_VER " " FELUCCA_ID);   /* e.g. "JAMESOS 1.0b FM-1_9262263" */
+    rd_put(&m, APP_NAME " " APP_VER " " FELUCCA_ID);   /* e.g. "JAMESOS 1.0 FM-1_9673514" */
 #else
     rd_put(&m, APP_NAME " HOST");
 #endif

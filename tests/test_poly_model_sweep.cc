@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#define BR_MODEL_MOD_EXPERIMENT 1
+#define BR_MODEL_MOD 1
 #include "instrument_poly_source.h"
 #include "instrument_model_sweep.h"
 static_assert(BR_SWEEP_VOICES == BR_POLY_VOICES, "planner voice count");

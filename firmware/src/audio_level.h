@@ -7,14 +7,6 @@
 #define FM1_AUDIO_GAIN_BLOCK_SNAPSHOT 1
 #endif
 
-/* Optional exact shortcuts for the two common endpoint gains. Keep disabled
- * by default until target timing is measured. */
-#ifndef FM1_AUDIO_GAIN_Q12_FASTPATH
-#define FM1_AUDIO_GAIN_Q12_FASTPATH 1
-#endif
-#if FM1_AUDIO_GAIN_Q12_FASTPATH != 0 && FM1_AUDIO_GAIN_Q12_FASTPATH != 1
-#error "FM1_AUDIO_GAIN_Q12_FASTPATH must be 0 or 1"
-#endif
 
 /* Gain is normally 0..4096. Keep hot FX/makeup samples wide until the final
  * clip. The sign-dependent bias makes right-shift rounding symmetric to
@@ -40,15 +32,13 @@ static inline __attribute__((always_inline)) int32_t fm1_scale_q12(int32_t sampl
  * poller, which cannot run until this block returns. The diagnostic writer is
  * admitted only while stopped and quiet. Snapshotting once therefore retains
  * the same effective gain for every sample in the block while avoiding one
- * volatile global load per sample. The default path deliberately preserves
- * the original per-sample read semantics for A/B qualification. */
+ * volatile global load per sample. */
 static inline void fm1_scale_q12_clip_block(int32_t *samples, uint32_t count,
                                             const volatile int32_t *gain_q12)
 {
     uint32_t i;
 #if FM1_AUDIO_GAIN_BLOCK_SNAPSHOT
     const uint32_t gain = (uint32_t)*gain_q12;
-#if FM1_AUDIO_GAIN_Q12_FASTPATH
     /* These are exactly equivalent to Q12 multiply then clipping. Keep the
      * block loop and its caller intact: UAC taps and commit accounting still
      * run after this helper, including for a zero-gain block. */
@@ -64,7 +54,6 @@ static inline void fm1_scale_q12_clip_block(int32_t *samples, uint32_t count,
         }
         return;
     }
-#endif
 #endif
     for (i = 0u; i < count; ++i) {
 #if FM1_AUDIO_GAIN_BLOCK_SNAPSHOT

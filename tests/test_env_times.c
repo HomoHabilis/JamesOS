@@ -32,14 +32,9 @@ static uint32_t max_step;        /* largest |level step| since reset */
 
 static void amp_start(uint32_t keep)
 {
-#if BR_POLY_SUPPORT
     static br_env_t env;
     amp_env = &env;
     br_env_start_state(amp_env, 60u, 127u, &amp_sound, keep);
-#else
-    amp_env = &br_env[0];
-    br_env_start(0u, 60u, 127u, &amp_sound, keep);
-#endif
     amp_clock = 0u;
 }
 
@@ -104,11 +99,7 @@ static br_mod_config_t mod_config;
 static br_mod_state_t mod_state;
 static void mod_advance(uint32_t n)
 {
-#if BR_MOD_LFO_PHASE_DELTA_CACHE
-    br_mod_advance(&mod_state, &mod_config, n, 0u);
-#else
     br_mod_advance(&mod_state, &mod_config, n);
-#endif
 }
 static void mod_set(uint32_t a, uint32_t d, uint32_t s, uint32_t r)
 {

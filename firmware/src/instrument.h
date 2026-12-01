@@ -8,6 +8,13 @@
 #include "../hal/fm1_audio_block.h"
 #include "../product.h"
 
+#ifndef BR_FX_GLOBAL_DELAY
+#define BR_FX_GLOBAL_DELAY 0
+#endif
+#if BR_FX_GLOBAL_DELAY != 0 && BR_FX_GLOBAL_DELAY != 1
+#error "BR_FX_GLOBAL_DELAY must be 0 or 1"
+#endif
+
 /* Private fixed-eight foreground planner prototype. Off unless explicitly enabled. */
 #ifndef BR_AUDIO_FOREGROUND_FIXED8_PLAN
 #define BR_AUDIO_FOREGROUND_FIXED8_PLAN 0
@@ -45,6 +52,20 @@ void br_audio_fixed8_foreground_invalidate(void);
 #define BR_BPM_STORED_MAX 280u /* Earlier extended-range projects remain readable. */
 #define BR_SWING_MAX 77u /* (128 + 77) / 256 rounds to 80% */
 #define BR_SYNTH_PARTS 3u
+/* MIDI pitch bend and MPE (midi_mpe.h; defined in instrument_audio.c; the foreground writes, audio reads). */
+#include "midi_mpe.h"
+extern volatile uint8_t br_mpe_part;                       /* 0 = off, 1..3 = that synth track is the MPE zone */
+extern volatile int16_t br_mpe_bend_q7[BR_MPE_CHANNELS];   /* per-note bend of channels 2..16 */
+extern volatile uint8_t br_mpe_pressure[BR_MPE_CHANNELS], br_mpe_slide[BR_MPE_CHANNELS];
+extern volatile int32_t br_midi_bend_q7[BR_SYNTH_PARTS];   /* whole-track bend: channel bend, or MPE channel 1 */
+#if BR_CAP_WHEELS
+/* SMK-37 mod wheel (defined in instrument_audio.c; written by the foreground only, read by the audio side). */
+#include "smk37/smk37_wheel.h"
+extern volatile int32_t br_smk_bend_q7[BR_SYNTH_PARTS];
+extern volatile uint8_t br_smk_mod_wheel[BR_SYNTH_PARTS];   /* the selected synth track's wheel, 0..127 */
+extern volatile uint8_t br_smk_wheel_amount;     /* the wheel, 0..127, whatever the track: for the global targets */
+extern volatile uint8_t br_smk_wheel_target;
+#endif
 #define BR_DRUM_PART 3u
 #define BR_DRUM_LANES 4u
 #define BR_DRUM_HIT_MASK 0x0fu
@@ -73,11 +94,12 @@ void br_audio_fixed8_foreground_invalidate(void);
 #define BR_KIT_PLAITS 76u
 #define BR_PRESET_COUNT (BR_FIRST_PLAITS + (BR_ENABLE_PLAITS ? BR_PLAITS_MODEL_COUNT + 1u : 0u))
 #define BR_FIRST_KIT 48u
-/* Id 51 is reserved: never selectable on any track, kept so that saved preset ids stay stable. */
-enum { BR_KIT_BRAIDS = 48, BR_KIT_808, BR_KIT_909, BR_PRESET_RESERVED };
+/* Ids 48 to 51 are retired or reserved: never selectable on any track, kept so that saved preset ids
+ * stay stable. 48 was the Braids kit and 49/50 the sample kits; a saved project that names one of them
+ * loads with the Plaits kit (instrument_session.c br_restore_preset). The drum track has one engine. */
+enum { BR_KIT_RETIRED_BRAIDS = 48, BR_KIT_808, BR_KIT_909, BR_PRESET_RESERVED };
 BR_SHARED_INLINE int br_is_kit(uint32_t preset)
-{ return preset == BR_KIT_BRAIDS ||
-    (BR_ENABLE_PLAITS && preset == BR_KIT_PLAITS); }
+{ return BR_ENABLE_PLAITS && preset == BR_KIT_PLAITS; }
 BR_SHARED_INLINE int br_is_plaits(uint32_t preset)
 { return preset >= BR_FIRST_PLAITS && preset < BR_FIRST_PLAITS + BR_PLAITS_MODEL_COUNT; }
 /* A saved destination can be valid but unused by the selected engine. Share
@@ -89,7 +111,7 @@ BR_SHARED_INLINE uint32_t br_mod_target_supported(uint32_t preset, uint32_t targ
     if (target == BR_TARGET_KIT_GATE) return br_is_kit(preset);
     if (br_target_is_arp(target)) return br_is_plaits(preset);
     if (target == BR_TARGET_PAN) return br_is_plaits(preset);
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     if (target == BR_TARGET_MODEL) return br_is_plaits(preset);
 #endif
     if (target == BR_TARGET_HARMONICS)
@@ -104,7 +126,7 @@ BR_SHARED_INLINE int br_preset_allowed_on_part(uint32_t part, uint32_t preset)
 { return part < BR_PARTS && preset < BR_PRESET_COUNT &&
     (part == BR_DRUM_PART ? br_is_kit(preset) : (BR_ENABLE_PLAITS && br_is_plaits(preset))); }
 static inline uint32_t br_default_part_preset(uint32_t part)
-{ return part == BR_DRUM_PART ? BR_KIT_BRAIDS : BR_FIRST_PLAITS; }
+{ return part == BR_DRUM_PART ? BR_KIT_PLAITS : BR_FIRST_PLAITS; }
 /* Existing voice IDs 0..7 and their lane assignments remain stable. */
 enum { BR_DRUM_KCK1, BR_DRUM_KCK2, BR_DRUM_SNAR, BR_DRUM_CLAP,
        BR_DRUM_OPEN, BR_DRUM_CLOS, BR_DRUM_CYMB, BR_DRUM_PERC,
@@ -218,6 +240,39 @@ static inline void br_arp_part_defaults(br_part_t *p)
 #define BR_STEP_ON (1u << 30)
 #define BR_STEP_TIE (1u << 31)
 #define BR_NOTE_STEP(note, vel) (BR_STEP_ON | ((uint32_t)(note) & 127u) << 16 | ((uint32_t)(vel) & 127u) << 23)
+/* Chord steps (synth tracks only). Bits 0-14 of a synth step word, which hold the kit lane and accent
+ * masks on the drum track and were always zero on synth tracks, carry up to three more notes as 5-bit
+ * offsets in semitones above the step note (1..31; 0 = no note), ascending and packed from bit 0. The
+ * step note is the lowest note of the chord, so changing it moves the whole chord. Bit 15 stays zero.
+ * Copy, shift, clear, pattern switching and project files carry the word as it is; the live session's
+ * record keeps 2 bytes per step, so SAVE stores these bits in a block after it (docs/SESSION-CHORD-BLOCK.md). */
+#define BR_STEP_CHORD_MASK 0x7fffu
+#define BR_STEP_CHORD_EXTRA 3u
+#define BR_STEP_CHORD_NOTES (1u + BR_STEP_CHORD_EXTRA)
+#define BR_STEP_CHORD_SPAN 31u
+#define BR_STEP_CHORD_OFFSET(s, k) (((uint32_t)(s) >> (5u * (k))) & 31u)
+#ifndef BR_CHORD_VOICE
+#if defined(BR_ENABLE_PLAITS) && BR_ENABLE_PLAITS
+#define BR_CHORD_VOICE 1
+#else
+#define BR_CHORD_VOICE 0
+#endif
+#endif
+/* The foreground lets new chord voices start while the audio load stays under BR_CHORD_VOICE_LOAD_MAX, one
+ * per BR_CHORD_VOICE_COST of room. The load is a peak that follows each half's time at once when it rises and
+ * falls back towards it over about 128 ms, or the average if higher. Measured on the SMK-37, 22 Nov 2026: a
+ * voice is 6,800 to 22,400 ticks of work (most engines 13,000 to 18,000); with both cores busy and the tracks
+ * shared evenly between them it adds about 7,000 to 8,000 to the half. */
+#ifndef BR_CHORD_VOICE_LOAD_MAX
+#define BR_CHORD_VOICE_LOAD_MAX 100000u      /* 72 % of the 139,319-tick half (owner chose safety over notes, 22 Nov 2026: at 110000 the worst half reached 93 %) */
+#endif
+#ifndef BR_CHORD_VOICE_COST
+#define BR_CHORD_VOICE_COST 8000u            /* block time per voice with both cores busy (SMK-37 3225) */
+#endif
+/* 1: the n-th extra note of a chord starts n blocks after its step, cold or warm (the measured behaviour).
+ * 0: only cold starts wait; a warm voice starts in its step's block, with the step note. To be measured on
+ * the unit before it becomes the default (the tracks' own warm stagger showed no gain there). */
+#define BR_CHORD_DIAG_WORDS 13u
 
 /* Per-trigger metadata is separate from the packed step word so a kit step
  * can carry independent values for each of its four lanes. Pitched length
@@ -278,6 +333,8 @@ static inline void br_step_micro_set(uint32_t part, uint32_t step, uint32_t lane
 }
 
 extern volatile uint32_t br_fill_active;
+extern volatile uint8_t br_global_lfo_sync_div;   /* 0 free, 1..16 synced division + 1: instrument_audio.c */
+extern volatile uint32_t br_song_next, br_song_live, br_song_take, br_song_ahead;   /* song block state: instrument_audio.c */
 
 #ifdef BR_SPLIT_AUDIO
 #define BR_AUDIO_API
@@ -296,10 +353,15 @@ extern volatile uint32_t br_kit_mute_mask, br_kit_solo_mask;
 extern volatile uint32_t br_step_pos[BR_PARTS];
 extern volatile uint32_t br_quiet_part[BR_PARTS];
 extern volatile uint32_t br_arp_on;
+/* Chord voices (instrument_audio.c): how many new voices the foreground's load check lets start. */
+extern volatile uint32_t br_chord_voice_room;
+#if BR_CHORD_VOICE
+void br_chord_voice_snapshot(uint32_t words[BR_CHORD_DIAG_WORDS]);   /* diagnostic 0xBE */
+#endif
 extern volatile uint32_t br_gf_kick;
-/* Punch-in FX: the effect now held (BR_PUNCH_*), the loop slice setting, and
- * the borrowed echo buffer. */
-extern volatile uint32_t br_punch_effect, br_punch_loop_len;
+/* Punch-in FX: the effect now held (BR_PUNCH_*), the loop slice setting, the
+ * live mode of that effect (the cfg field's numbering), and the borrowed echo buffer. */
+extern volatile uint32_t br_punch_effect, br_punch_loop_len, br_punch_mode;
 int16_t *br_fx_echo_line(uint32_t part, uint32_t *samples);
 extern br_arp_keys_t br_arp_keys[BR_SYNTH_PARTS];
 extern volatile br_arp_rec_t br_arp_rec[BR_ARP_REC_SLOTS];
@@ -320,8 +382,9 @@ static volatile uint32_t br_kit_mute_mask, br_kit_solo_mask;
 static volatile uint32_t br_step_pos[BR_PARTS];
 static volatile uint32_t br_quiet_part[BR_PARTS];
 static volatile uint32_t br_arp_on;
+static volatile uint32_t br_chord_voice_room = 3u;
 static volatile uint32_t br_gf_kick;
-static volatile uint32_t br_punch_effect, br_punch_loop_len;
+static volatile uint32_t br_punch_effect, br_punch_loop_len, br_punch_mode;
 static int16_t *br_fx_echo_line(uint32_t part, uint32_t *samples);
 static br_arp_keys_t br_arp_keys[BR_SYNTH_PARTS];
 static volatile br_arp_rec_t br_arp_rec[BR_ARP_REC_SLOTS];
@@ -464,6 +527,90 @@ static inline void br_step_trigger_clear(uint32_t part, uint32_t step, uint32_t 
         br_step_length_set(part, step, lane, 0u);
         br_step_condition_set(part, step, lane, BR_STEP_COND_ALWAYS);
     }
+}
+
+/* ---- Chord steps (layout at BR_STEP_CHORD_MASK). The word helpers are pure; the step helpers edit a
+ * synth track's live step in one store, and callers publish it as for any other step edit. */
+enum { BR_CHORD_ADDED, BR_CHORD_REMOVED, BR_CHORD_UNCHANGED, BR_CHORD_FULL, BR_CHORD_WIDE };
+
+/* The step's notes, lowest first, leaving out any above 127. Returns how many; 0 for an off step. */
+static inline uint32_t br_chord_word_notes(uint32_t word, uint8_t notes[BR_STEP_CHORD_NOTES])
+{
+    uint32_t root = BR_STEP_NOTE(word), n = 0u, k;
+    if (!(word & BR_STEP_ON)) return 0u;
+    notes[n++] = (uint8_t)root;
+    for (k = 0u; k < BR_STEP_CHORD_EXTRA; ++k) {
+        uint32_t off = BR_STEP_CHORD_OFFSET(word, k);
+        if (off && root + off <= 127u) notes[n++] = (uint8_t)(root + off);
+    }
+    return n;
+}
+
+/* 1 when the chord bits are canonical: zero on an off step; otherwise offsets distinct and ascending,
+ * packed from bit 0, bit 15 clear. Loaders clear the chord bits of a step that fails this. */
+static inline uint32_t br_chord_word_valid(uint32_t word)
+{
+    uint32_t k, last = 0u;
+    if (!(word & BR_STEP_ON)) return (word & 0xffffu) == 0u;
+    if (word & 0x8000u) return 0u;
+    for (k = 0u; k < BR_STEP_CHORD_EXTRA; ++k) {
+        uint32_t off = BR_STEP_CHORD_OFFSET(word, k);
+        if (!off) { last = 32u; continue; }
+        if (off <= last) return 0u;
+        last = off;
+    }
+    return 1u;
+}
+
+/* One note: the step note becomes `note` and the chord bits are cleared. */
+static inline uint32_t br_chord_word_single(uint32_t word, uint32_t note)
+{
+    return (word & ~(BR_STEP_CHORD_MASK | (127u << 16))) | ((note & 127u) << 16);
+}
+
+/* Toggles `note` in an on step's chord. A new note is added and becomes the step note when it is the
+ * lowest; a note already there is removed and the lowest remaining note becomes the step note. The last
+ * note is never removed (UNCHANGED). Refused, word untouched: a fifth note (FULL), or a chord wider than
+ * BR_STEP_CHORD_SPAN semitones (WIDE). The result is canonical (br_chord_word_valid). */
+static inline uint32_t br_chord_word_toggle(uint32_t *word, uint32_t note)
+{
+    uint8_t notes[BR_STEP_CHORD_NOTES + 1u];
+    uint32_t n, i, j, found = 255u, w = *word, chord = 0u;
+    if (!(w & BR_STEP_ON) || note > 127u) return BR_CHORD_UNCHANGED;
+    n = br_chord_word_notes(w, notes);
+    for (i = 0u; i < n; ++i) if (notes[i] == note) found = i;
+    if (found != 255u) {
+        if (n == 1u) return BR_CHORD_UNCHANGED;
+        for (i = found; i + 1u < n; ++i) notes[i] = notes[i + 1u];
+        --n;
+    } else {
+        if (n >= BR_STEP_CHORD_NOTES) return BR_CHORD_FULL;
+        notes[n++] = (uint8_t)note;
+    }
+    for (i = 1u; i < n; ++i)
+        for (j = i; j > 0u && notes[j - 1u] > notes[j]; --j) {
+            uint8_t t = notes[j]; notes[j] = notes[j - 1u]; notes[j - 1u] = t;
+        }
+    if ((uint32_t)(notes[n - 1u] - notes[0]) > BR_STEP_CHORD_SPAN) return BR_CHORD_WIDE;
+    for (i = 1u; i < n; ++i) chord |= (uint32_t)(notes[i] - notes[0]) << (5u * (i - 1u));
+    *word = br_chord_word_single(w, notes[0]) | chord;
+    return found != 255u ? BR_CHORD_REMOVED : BR_CHORD_ADDED;
+}
+
+static inline uint32_t br_step_chord_notes(uint32_t part, uint32_t step, uint8_t notes[BR_STEP_CHORD_NOTES])
+{
+    if (part >= BR_SYNTH_PARTS || step >= BR_STEPS) return 0u;
+    return br_chord_word_notes(br_part[part].step[step], notes);
+}
+
+static inline uint32_t br_step_chord_toggle(uint32_t part, uint32_t step, uint32_t note)
+{
+    uint32_t word, result;
+    if (part >= BR_SYNTH_PARTS || step >= BR_STEPS) return BR_CHORD_UNCHANGED;
+    word = br_part[part].step[step];
+    result = br_chord_word_toggle(&word, note);
+    if (result == BR_CHORD_ADDED || result == BR_CHORD_REMOVED) br_part[part].step[step] = word;
+    return result;
 }
 
 #ifdef BR_SPLIT_AUDIO
@@ -648,6 +795,10 @@ uint32_t br_fx_fusion_matches_mask(int32_t bus[BR_PARTS][BR_BLOCK], uint32_t n,
 uint32_t br_fx_fusion_cost(uint32_t part);
 /* Shared reverb as its own job (split graphs): whether it runs this block, mark
  * this block's reverb as separate (track 3 then skips it), run it, and its last cost. */
+uint32_t br_fx_shared_delay_runs(void);
+void br_fx_fusion_shared_delay_separate(void);
+void br_fx_fusion_shared_delay(uint32_t n);
+uint32_t br_fx_shared_delay_cost(void);
 uint32_t br_fx_shared_reverb_runs(void);
 void br_fx_shared_reverb_separate(void);
 void br_fx_fusion_shared_reverb(uint32_t n);
@@ -803,7 +954,6 @@ extern volatile uint8_t br_smk_mod_wheel[BR_SYNTH_PARTS];
 #endif
 void br_engine_note_on(uint32_t part, uint32_t note, uint32_t velocity);
 void br_engine_note_off(uint32_t part, uint32_t note);
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
 void br_engine_note_on_tagged(uint32_t part, uint32_t note, uint32_t velocity, uint32_t tag);
 void br_engine_note_off_tagged(uint32_t part, uint32_t note, uint32_t tag);
 uint32_t br_poly_transition_needed(uint32_t part, uint32_t suspend);
@@ -823,12 +973,13 @@ int br_fx_poly_loan_acquire(uint32_t part, uint32_t required, void **buffer, uin
 int br_fx_poly_loan_release(void);
 uint32_t br_fx_poly_loan_active(void);
 int br_fx_poly_mode_set(uint32_t part, uint32_t enabled);
-#endif
 void br_engine_midi_transport(uint8_t status);
+uint32_t br_engine_metro_frames(void);      /* frames into the current beat (metronome_click.h) */
+uint32_t br_engine_quarter_frames(void);    /* frames per quarter note at the current tempo */
 void br_engine_note_arrival(uint32_t tick);
 void br_engine_note_arrival_end(void);
 void br_engine_note_clock(uint32_t tick);
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
 void br_engine_clock_diag_snapshot(uint32_t out[23]);
 void br_engine_clock_dma_edge(uint32_t tick, uint32_t half, uint32_t lead_frames);
 void br_engine_clock_dma_invalid(void);
@@ -862,10 +1013,11 @@ uint32_t br_time_samples(uint32_t value, uint32_t decay_curve); /* 0: attack, el
 uint32_t br_lpg_release_samples(void);
 uint32_t br_lpg_gate_samples(uint32_t value);
 uint32_t br_lfo_rate_hz_q20(uint32_t rate_q8);   /* LFO rate, v in Q8 -> Hz in Q20 */
+uint32_t br_lfo_sync_sixteenths(uint32_t division);   /* a synced LFO's cycle in sixteenth notes, division 0..15 */
 uint32_t br_audio_lfo_phase(uint32_t part, uint32_t lfo);
 uint32_t br_audio_global_lfo_phase(void);
 uint32_t br_audio_global_lfo_target_value(uint32_t target, uint32_t base, uint32_t maximum);
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
 uint32_t br_audio_model_target(uint32_t part, uint32_t fallback);
 #endif
 void br_engine_record_position(uint32_t part, uint32_t *step, uint32_t *elapsed, uint32_t *duration, uint32_t *unit);
@@ -901,15 +1053,15 @@ static inline void br_audio_late_drop_snapshot(uint32_t out[9])
 static inline void br_audio_late_drop_reset(void) { }
 static void br_engine_note_on(uint32_t part, uint32_t note, uint32_t velocity);
 static void br_engine_note_off(uint32_t part, uint32_t note);
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
 static void br_engine_note_on_tagged(uint32_t part, uint32_t note, uint32_t velocity, uint32_t tag);
 static void br_engine_note_off_tagged(uint32_t part, uint32_t note, uint32_t tag);
-#endif
 static void br_engine_midi_transport(uint8_t status);
+static uint32_t br_engine_metro_frames(void);
+static uint32_t br_engine_quarter_frames(void);
 static void br_engine_note_arrival(uint32_t tick);
 static void br_engine_note_arrival_end(void);
 static void br_engine_note_clock(uint32_t tick);
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
 static void br_engine_clock_diag_snapshot(uint32_t out[23]);
 static void br_engine_clock_dma_edge(uint32_t tick, uint32_t half, uint32_t lead_frames);
 static void br_engine_clock_dma_invalid(void);

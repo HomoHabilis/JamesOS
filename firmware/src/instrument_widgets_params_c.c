@@ -1,15 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Parameter graphics, batch C: global and dynamics. HD only.
- * Guide: PARAM-GRAPHICS-BUILD.md. Designs D14 DRUM SNAP, D15 MONITOR
- * (mapping to the existing BR_WIDGET_MONITOR), D16 COMP CURVE, D17 COMP TIME,
- * D18 HEAT AMOUNT, D19 MIDI CHANNEL (in bw_midi_channel), D20 CLOCK SOURCE.
- * Owns: this file; bw_snap, bw_comp_curve, bw_comp_time, bw_heat_amount,
- * bw_clock_source; br_param_widget_c, br_param_variant_c, br_param_env_c,
- * br_param_animated_c. Also edits the HD body of bw_midi_channel
- * (instrument_widgets.c); br_perform_heat_graph (instrument_ui.c, dead code)
- * is kept for the standard build only, its maths lives in bw_heat_amount.
- * COMP MIX maps to batch B's kind BR_WIDGET_MIX with B's PAR variant.
- *
  * Included twice: from instrument_widgets.c for the drawing half, and from
  * instrument_ui.c (BR_PARAM_HOOKS defined) for the mapping hooks, which may
  * use every mapping helper defined above br_control_widget. */
@@ -139,11 +129,10 @@ static __attribute__((noinline)) void bw_comp_time(int32_t x, int32_t y, uint32_
 }
 
 /* D18 HEAT AMOUNT: the chosen heat applied to one cycle of a sine, harder
- * as the amount rises (the plan's clean ghost behind it was cut for flash).
+ * as the amount rises.
  * BIT: sample-and-hold steps 1..7 px wide, levels quantised 1..9 px. SAT: y = x(1 + 7a) / (1 + 7a|x|),
  * flattening into a square (a eased as a squared). WOW: the phase warps (up
- * to 0.19 cycle; the plan's level flutter was cut for flash). The maths of
- * the old br_perform_heat_graph. */
+ * to 0.19 cycle). */
 static __attribute__((noinline)) void bw_heat_amount(int32_t x, int32_t y, uint32_t s, uint32_t q, uint32_t variant,
                            const uint32_t env[4], uint32_t phase)
 {

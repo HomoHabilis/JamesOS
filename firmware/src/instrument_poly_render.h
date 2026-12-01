@@ -92,7 +92,7 @@ static void br_poly_render_voice(br_poly_render_t *r, uint8_t voice,
         (uint16_t)br_scale_7bit_q15_exact(br_bound(sound->plaits_aux, 127u)), samples, n);
     if (e->stage == BR_ENV_OFF) { memset(out, 0, n * sizeof(*out)); return; }
     br_env_refresh(e, sound, 1u);
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
     uint32_t calibration = br_audio_preset_gain(BR_FIRST_PLAITS + br_poly_source_voice_model(&r->source, voice));
 #else
     uint32_t calibration = br_audio_preset_gain(sound->preset);

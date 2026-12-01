@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='fm1-target-bind-') as tmp:
     probe = Path(tmp) / 'probe.c'
     binary = Path(tmp) / 'probe'
     probe.write_text(code)
-    base=['cc','-std=c11','-O1','-g','-fsanitize=address,undefined','-Wno-unused-function',f'-I{root / "firmware/src"}','-DFM1_PATTERN_PROJECT_TARGET_EXPERIMENT=1','-DFM1_PATTERN_TARGET_EXPERIMENT=1']
+    base=['cc','-std=c11','-O1','-g','-fsanitize=address,undefined','-Wno-unused-function',f'-I{root / "firmware/src"}','-DFM1_PATTERN_PROJECT_TARGET=1','-DFM1_PATTERN_TARGET=1']
     for device in (0,1):
         subprocess.run([*base,f'-DFM1_DEVICE={device}',str(probe),'-o',str(binary)],check=True)
         subprocess.run([str(binary)],check=True)

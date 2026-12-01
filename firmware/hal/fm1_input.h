@@ -76,16 +76,56 @@
 #define FM1_MID_NS 15000u        /* 15 us in each 100 us scan slot: ~15% duty */
 #endif
 #ifndef FM1_INPUT_FAST_SHIFT
-#define FM1_INPUT_FAST_SHIFT 0   /* enable the output-shadow fast path with =1 */
+#define FM1_INPUT_FAST_SHIFT 1   /* the output-shadow fast path; =0 for the original register writes */
 #endif
-#ifndef FM1_INPUT_FAST_PWM
-#define FM1_INPUT_FAST_PWM 1     /* use the pre-masked PWM resolver with =1 */
+/* The FM-1's scanner as shipped since build 3403 (25 Nov 2026): the defaults below are that configuration.
+ * Each switch can still be set to 0 to get the earlier behaviour for a test.
+ *
+ * Stop a dim pulse after the shift rather than waiting for its
+ * remaining time. This can dim mid/glow/background LEDs, lengthen the next
+ * bright column's interval and advance key edge/note timestamps. Scan period,
+ * shift writes and sampling order remain unchanged. */
+#ifndef FM1_INPUT_SKIP_PWM_TAIL
+#define FM1_INPUT_SKIP_PWM_TAIL 1
 #endif
 #ifndef FM1_INPUT_COMPACT_SHIFT
 #define FM1_INPUT_COMPACT_SHIFT 0 /* merge clock-low with the next SER write */
 #endif
 #ifndef FM1_INPUT_FAST_SR_SHADOW
-#define FM1_INPUT_FAST_SR_SHADOW 0 /* keep serial shadow in a local across pin edges */
+#define FM1_INPUT_FAST_SR_SHADOW 1 /* keep serial shadow in a local across pin edges */
+#endif
+#ifndef FM1_INPUT_SKIP_EXPIRED_PWM
+#define FM1_INPUT_SKIP_EXPIRED_PWM 1
+#endif
+#if FM1_INPUT_SKIP_EXPIRED_PWM != 0 && FM1_INPUT_SKIP_EXPIRED_PWM != 1
+#error "FM1_INPUT_SKIP_EXPIRED_PWM must be 0 or 1"
+#endif
+#ifndef FM1_INPUT_SHADOW_RESYNC
+#define FM1_INPUT_SHADOW_RESYNC 1
+#endif
+/* The column word is a walking zero, so the word of column n is the word of
+ * column n - 1 moved one stage with a one clocked in, for every n but 0 (the
+ * wrap) and 2 (the extra zero of column 1 would land on stage 13). With =1 a
+ * tick with no dim pulse clocks that single bit; columns 0 and 2, every tick
+ * with a dim pulse, and the first tick after a blocking load send all 16. */
+#ifndef FM1_INPUT_INCREMENTAL_SHIFT
+#define FM1_INPUT_INCREMENTAL_SHIFT 1
+#endif
+#if FM1_INPUT_INCREMENTAL_SHIFT != 0 && FM1_INPUT_INCREMENTAL_SHIFT != 1
+#error "FM1_INPUT_INCREMENTAL_SHIFT must be 0 or 1"
+#endif
+/* With =1 the single-bit advance is also used on ticks with a dim pulse. The
+ * pulse then lasts one shifted bit on every column (also on the two columns
+ * that still send 16 bits), so mid, glow and backlight LEDs are dimmer than
+ * with the pulse timed over the whole shift, and equal across columns. */
+#ifndef FM1_INPUT_ONE_BIT_DIM_PULSE
+#define FM1_INPUT_ONE_BIT_DIM_PULSE 1
+#endif
+#if FM1_INPUT_ONE_BIT_DIM_PULSE && !(FM1_INPUT_INCREMENTAL_SHIFT && FM1_INPUT_SKIP_PWM_TAIL && FM1_INPUT_SKIP_EXPIRED_PWM)
+#error "FM1_INPUT_ONE_BIT_DIM_PULSE needs the incremental shift and both PWM skips"
+#endif
+#if FM1_INPUT_SHADOW_RESYNC && !(FM1_INPUT_FAST_SHIFT && FM1_INPUT_FAST_SR_SHADOW && !FM1_INPUT_COMPACT_SHIFT)
+#error "FM1_INPUT_SHADOW_RESYNC requires the noncompact 110 GPIO path"
 #endif
 #if FM1_INPUT_COMPACT_SHIFT && !(FM1_INPUT_FAST_SHIFT && FM1_INPUT_FAST_SR_SHADOW)
 #error "FM1_INPUT_COMPACT_SHIFT requires FM1_INPUT_FAST_SHIFT and FM1_INPUT_FAST_SR_SHADOW"
@@ -126,7 +166,7 @@ static volatile struct {
     int8_t enc_sub[FM1_NENC];    /* net transitions since the last rest state */
     int16_t enc_steps[FM1_NENC]; /* + = clockwise */
     uint32_t frames;
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     /* Saturation fails closed; equality cannot silently wrap during a watch. */
     uint32_t pattern_activity;
 #endif
@@ -175,6 +215,10 @@ FM1_INPUT_SCANNER_INLINE uint8_t fm1__led_pwm_priority_mask_at(uint8_t bright,
 #if FM1_INPUT_FAST_SHIFT
 static uint32_t fm1__pa_out_shadow;
 static uint32_t fm1__ph_out_shadow;
+#endif
+
+#if FM1_INPUT_INCREMENTAL_SHIFT
+static uint8_t fm1__tick_col;       /* (defined with fm1_input_tick; bit 7 is cleared by a blocking load) */
 #endif
 
 #ifndef FM1_INPUT_GPIO_OUT_WRITE
@@ -315,6 +359,9 @@ static void fm1_input_init(void)
 #else
     fm1__sr_word(0xFFFFu);
 #endif
+#if FM1_INPUT_INCREMENTAL_SHIFT
+    fm1__tick_col &= 0x7Fu;
+#endif
     for (i = 0; i < FM1_NENC; i++)
         fm1_in.enc_prev[i] = fm1_in.enc_last[i] = 0xFF;   /* seeded by the first frame */
 }
@@ -331,7 +378,7 @@ static FM1_INPUT_SCANNER_RAM_ATTR void fm1__key(uint32_t id, uint32_t closed)
         *c = 0;
         return;
     }
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     if (fm1_in.pattern_activity != 0xffffffffu) ++fm1_in.pattern_activity;
 #endif
     if (++*c < (on ? FM1_DEB_RELEASE : FM1_DEB_PRESS))
@@ -392,6 +439,9 @@ static void fm1_input_scan(void)
         fm1__wait(FM1_LED_US);
     }
     FM1_INPUT_SCAN_LED_LINES(0);
+#if FM1_INPUT_INCREMENTAL_SHIFT
+    fm1__tick_col &= 0x7Fu;
+#endif
     FM1_INPUT_SCAN_FRAME();
 #undef FM1_INPUT_SCAN_LED_LINES
 #undef FM1_INPUT_SCAN_SR_WORD
@@ -424,7 +474,7 @@ static FM1_INPUT_SCANNER_RAM_ATTR void fm1__frame(void)
         }
         if (cur == fm1_in.enc_prev[e])
             continue;
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
         if (fm1_in.pattern_activity != 0xffffffffu) ++fm1_in.pattern_activity;
 #endif
         idx = (uint32_t)fm1_in.enc_prev[e] << 2 | cur;
@@ -452,10 +502,23 @@ static FM1_INPUT_SCANNER_RAM_ATTR void fm1__frame(void)
 /* one column per call, from a timer ISR (see top). The dim pulses of column p ride on the shift of
  * column n: the lines go lit | glow | backlight of p, each layer ends when its time is up (TIMER4,
  * checked after every bit), and the latch comes with the lines dark. */
+#ifndef FM1_HOLD_NS
+#define FM1_HOLD_NS 800u            /* the long dim pulse (ns) */
+#endif
+/* the LED rows of each column that are function buttons (ids 0..13, and green PLAY) */
+static const uint8_t FM1_HOLD_ROWS[FM1_NCOL] = {
+    0x12, 0x12, 0x02, 0x02, 0x02, 0x02, 0x02, 0x06, 0x06, 0x04, 0x04
+};
 static uint8_t fm1__tick_col;
+#if FM1_INPUT_INCREMENTAL_SHIFT
+#define FM1__SR_LOADED 0x80u        /* in fm1__tick_col: the 595 holds the word of that column */
+#else
+#define FM1__SR_LOADED 0u
+#endif
 static FM1_INPUT_SCANNER_RAM_ATTR void fm1_input_tick(void)
 {
-    uint32_t p = fm1__tick_col, n = p + 1u == FM1_NCOL ? 0u : p + 1u, i;
+    uint32_t col = fm1__tick_col;
+    uint32_t p = col & 0x7Fu, n = p + 1u == FM1_NCOL ? 0u : p + 1u, i;
     uint32_t w = 0xFFFFu ^ (1u << n) ^ (n < 2u ? 1u << (11u + n) : 0u);
     uint32_t lit = fm1_led[p], mid = fm1_led_mid[p] & ~lit;
     uint32_t a = fm1_led_dim[p] & ~lit & ~mid, b = fm1_led_bg[p] & ~lit & ~mid & ~a;
@@ -463,34 +526,96 @@ static FM1_INPUT_SCANNER_RAM_ATTR void fm1_input_tick(void)
     uint32_t ta = a ? FM1__NS_T(FM1_GLOW_NS) : 0u, tb = b ? FM1__NS_T(fm1_led_bg_ns) : 0u;
     uint32_t tmax = tm > ta ? tm : ta;
     if (tb > tmax) tmax = tb;
+#if FM1_INPUT_SHADOW_RESYNC
+    /* Capture changes to unrelated PA/PH output bits since the last tick.
+     * This assumes no competing whole-port writer while this ISR runs. */
+    fm1__pa_out_shadow = FM1_PR(FM1_PA, FM1_OUT);
+    fm1__ph_out_shadow = FM1_PR(FM1_PH, FM1_OUT);
+#endif
+#if FM1_INPUT_ONE_BIT_DIM_PULSE
+    fm1__led_lines(0);
+    fm1_in.raw[p] = (uint8_t)fm1__rows();          /* column p has been latched one tick (the lines dark) */
+    {
+        /* Two dim lengths. Short: one shifted bit (glow and backlight of the
+         * note keys). Long: FM1_HOLD_NS from the start, for the mid level and
+         * for the function buttons, whose LEDs need more light; the keys of
+         * column p are debounced inside that time, so little of it is waited. */
+        uint32_t nb = (col & FM1__SR_LOADED) && n != 0u && n != 2u ? 1u : 16u;
+        uint32_t ww = nb == 1u ? 0x8000u : w;
+        uint32_t dimset = mid | a | (fm1_led_bg_ns ? b : 0u);
+        uint32_t hold = mid | (dimset & FM1_HOLD_ROWS[p]);
+        (void)tm; (void)ta; (void)tb; (void)tmax;
+        i = 0;
+        if (dimset) {
+            uint32_t t0 = FM1_INPUT_TICKS();
+            fm1__led_lines(lit | dimset);
+            fm1__sr_bit(ww, 0u);
+            i = 1u;
+            if (hold) {
+                if (hold != dimset)
+                    fm1__led_lines(lit | hold);
+                fm1__keys(p);
+                while ((uint32_t)(FM1_INPUT_TICKS() - t0) < FM1__NS_T(FM1_HOLD_NS))
+                    ;
+            }
+            fm1__led_lines(0);                     /* always dark before the latch */
+        }
+        for (; i < nb; i++)
+            fm1__sr_bit(ww, i);
+        fm1__sr_latch();
+        fm1__led_lines(fm1_led[n]);
+        fm1__tick_col = (uint8_t)(n | FM1__SR_LOADED);
+        if (!hold || !dimset)
+            fm1__keys(p);
+        if (n == 0u)
+            fm1__frame();
+        return;
+    }
+#else
     fm1__led_lines(0);
     fm1_in.raw[p] = (uint8_t)fm1__rows();          /* column p has been latched one tick (the lines dark) */
     if (tmax) {
         uint32_t t0 = FM1_INPUT_TICKS(), cur = lit | mid | a | (tb ? b : 0u), on, d;
         fm1__led_lines(cur);                       /* (the 595 still drives column p) */
         for (i = 0; i < 16u || cur; i++) {         /* the shift; then wait if the pulse is longer */
+#if FM1_INPUT_SKIP_PWM_TAIL
+            if (i >= 16u) {
+                fm1__led_lines(0);                 /* always dark before the latch */
+                break;
+            }
+#endif
             if (i < 16u)
                 fm1__sr_bit(w, i);
             d = FM1_INPUT_TICKS() - t0;
-#if FM1_INPUT_FAST_PWM
             on = fm1__led_pwm_priority_mask_at((uint8_t)lit, (uint8_t)mid,
                                                (uint8_t)a, (uint8_t)b,
                                                d, tm, ta, tb, tmax);
-#else
-            on = fm1_led_pwm_mask_at((uint8_t)lit, (uint8_t)mid, (uint8_t)a, (uint8_t)b,
-                                     d, tm, ta, tb);
-#endif
             if (on != cur) {
                 fm1__led_lines(on);
                 cur = on;
             }
+#if FM1_INPUT_SKIP_EXPIRED_PWM
+            /* After expiry the resolver stays dark until the next scan;
+             * finish the same ordered 595 bit writes without timer checks. */
+            if (!cur) {
+                for (++i; i < 16u; ++i) fm1__sr_bit(w, i);
+                break;
+            }
+#endif
         }
         fm1__sr_latch();                           /* column n, the lines dark */
     } else {
+#if FM1_INPUT_INCREMENTAL_SHIFT
+        if ((col & FM1__SR_LOADED) && n != 0u && n != 2u) {
+            fm1__sr_bit(0x8000u, 0u);              /* one high bit: the zero walks to column n */
+            fm1__sr_latch();
+        } else
+#endif
         fm1__sr_word(w);
     }
+#endif
     fm1__led_lines(fm1_led[n]);
-    fm1__tick_col = (uint8_t)n;
+    fm1__tick_col = (uint8_t)(n | FM1__SR_LOADED);
     fm1__keys(p);                                  /* its keys now: no wait for the frame's end */
     if (n == 0u)
         fm1__frame();

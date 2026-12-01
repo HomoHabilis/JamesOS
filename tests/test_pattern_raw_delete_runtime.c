@@ -2,7 +2,7 @@
 #include "test_pattern_fixed_runtime.c"
 #include "project_delete_protocol.h"
 #include "pattern_sha256.h"
-#define FM1_PATTERN_RAW_EXPORT_EXPERIMENT 1
+#define FM1_PATTERN_RAW_EXPORT 1
 #define br_ps_target_fixed_runtime runtime
 #define br_engine_quiet() 1
 #define br_fx_quiet() 1

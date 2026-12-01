@@ -25,8 +25,7 @@
 #define FM1_RUNTIME_TRACE_PAGE_COUNT 63u
 
 /* Markers are timestamps, not durations. Chunk begin is recorded by
- * chunk_begin(), and commit end is recorded by commit() after each 32-frame
- * block-done call. All timestamps use the shared wrapping 24 MHz T4 clock.
+ * chunk_begin(), and commit end is recorded by commit() after each block-done call. All timestamps use the shared wrapping 24 MHz T4 clock.
  * Unsigned T4 timestamps wrap naturally; consumers must subtract modulo 2^32.
  */
 typedef enum {

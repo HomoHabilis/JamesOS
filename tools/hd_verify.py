@@ -4,7 +4,7 @@
 
 Usage: python3 tools/hd_verify.py OUT [--work verify] [--only diff,strips,asan,cost,profile] [--quick]
                                 [--target fm1|smk37]
-(--target smk37 adds -DBR_PRODUCT=BR_PRODUCT_ID_SMK37 -DBR_CAP_POLY=0 to every build and works in
+(--target smk37 adds -DBR_PRODUCT=BR_PRODUCT_ID_SMK37 to every build and works in
 build/hd-verify-smk37-<work>; FM-1, the default, is unchanged.)
 (BR_SEQ_2X8=0 or 1 in the environment adds -DBR_SEQ_2X8=N to every build.)
 Builds tests/hd_diff.c (the real app, unity-built like tools/ui_emulator.c; HD, the only interface), runs one long
@@ -41,11 +41,11 @@ SAN_GCC = ['-DFM1_PLAITS_COLD_INIT_SIZE=0', '-Wno-attributes']   # gcc has no mi
 ENC = dict(select=0, algorithm=1, knob1=2, knob2=3, knob3=4, knob4=5, presets=6)
 SEQ2X8 = os.environ.get('BR_SEQ_2X8', '')   # BR_SEQ_2X8=0/1 in the environment is passed to every build
 SMK = False                            # --target smk37: SMK-only session parts, pattern song + MIDI clock as on the device
-PS_PAGE = 10                           # BR_PAGE_PS (dinghy.c page enum, with BR_PATTERN_SONG_EXPERIMENT)
+PS_PAGE = 10                           # BR_PAGE_PS (dinghy.c page enum, with BR_PATTERN_SONG)
 # The SMK host app is built through this wrapper, as the device builds it: the pattern-song and MIDI clock
 # experiments, with a fixed slot fixture standing in for the target pattern store (render_screens.py --target smk37).
 SMK_WRAPPER = (
-    '#define BR_PATTERN_SONG_EXPERIMENT 1\n'
+    '#define BR_PATTERN_SONG 1\n'
     '#include "{hd_diff}"\n'
     'fm1_pattern_song br_ps_state = {{.used = 7, .queued = FM1_PATTERN_NONE}};\n'
     'int br_ps_select(uint32_t target) {{ br_ps_state.active = target; return 1; }}\n'
@@ -379,7 +379,7 @@ def build(root, out, hd=1, extra=(), flags=None, cxx='c++'):
                         'firmware/src/audio_fixed8_plan_unit.c', '-o', str(planner)], cwd=root, check=True)
     src = 'tests/hd_diff.c'
     if SMK:
-        fl.append('-DBR_MIDI_CLOCK_EXPERIMENT=1')
+        fl.append('-DBR_MIDI_CLOCK=1')
         src = str(out.parent / (out.name + '-smk.c'))
         Path(src).write_text(SMK_WRAPPER.format(hd_diff=root / 'tests/hd_diff.c'))
     r = subprocess.run([cxx, '-x', 'c', *fl, src, '-x', 'none', str(planner), *map(str, dsp_objs(ROOT)),

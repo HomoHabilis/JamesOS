@@ -296,9 +296,14 @@ static RV2_RAM void rv2_core_run(rv2_state_t *s, const int32_t *in, int32_t *out
         { int32_t a0 = v[0] < 0 ? -v[0] : v[0]; if (a0 > s->blk_peak) s->blk_peak = a0; s->blk_abs += (uint32_t)a0; }
         /* ---- output gain, then width (|l| < 2^18, gout_q10 < 2^12, |width| <= 2^15) */
         {
+#if RV2_LINE_GAIN == 1
             int32_t l = (ol + 2) >> 2, rr = (orr + 2) >> 2, lw, rw, m0, m1;
             l = (l * s->gout_q10 + 512) >> 10;
             rr = (rr * s->gout_q10 + 512) >> 10;
+#else
+            /* One rounding from the Q2 sum: the same product range as above, since gout_q10 holds gout / RV2_LINE_GAIN. */
+            int32_t l = (ol * s->gout_q10 + 2048) >> 12, rr = (orr * s->gout_q10 + 2048) >> 12, lw, rw, m0, m1;
+#endif
             lw = l + ((s->width_q15 * (rr >> 5)) >> 10);
             rw = rr + ((s->width_q15 * (l >> 5)) >> 10);
             /* ---- 1:2 interpolation: frame 0 = half-sample point, frame 1 = centre */

@@ -255,9 +255,9 @@ RV2_API void rv2_design(unsigned type, unsigned size, unsigned decay, const rv2_
                                 : m->lvl64 + (m->lvl127 - m->lvl64) * (float)(size - 64u) / 63.0f;
         float comp = rv2_exp2(m->comp * rv2_log2(held_energy(rt_of(m, 64u)) / held_energy(rt)));
         float gin = m->gin * rv2_exp2(lvl / 20.0f * LOG2_10) * comp;
-        c->gin_q12 = (int32_t)(gin * 4096.0f + 0.5f);
+        c->gin_q12 = (int32_t)(gin * (4096.0f * RV2_LINE_GAIN) + 0.5f);
     }
-    c->gout_q10 = (int32_t)(m->gout * 1024.0f + 0.5f);
+    c->gout_q10 = (int32_t)(m->gout * (1024.0f / RV2_LINE_GAIN) + 0.5f);
     c->width_q15 = (int32_t)(wk * 32768.0f + (wk < 0.0f ? -0.5f : 0.5f));
     if (c->width_q15 > 32768) c->width_q15 = 32768;
     c->ap_g[0] = (int32_t)(m->apg_a * 32768.0f + 0.5f);
@@ -303,6 +303,9 @@ static void rv2_clear(rv2_state_t *s)
     s->quiet = s->since_input = s->floor_blocks = s->blk_abs = 0u;
     s->blk_peak = s->peak_in = 0;
     s->end = 0u;
+#if RV2_TAIL_FADE
+    s->fade = 0u;
+#endif
     s->idle = 1u;
 }
 
@@ -409,13 +412,27 @@ RV2_API void rv2_process(rv2_state_t *s, const int32_t *in, int32_t *out_l, int3
         unsigned fr = n - k < 2u * RV2_SUB ? n - k : 2u * RV2_SUB;
         rv2_plan(s);
         RV2_CORE_CALL(rv2_core_run, s, in + k, out_l + k, out_r + k, fr);
+#if RV2_TAIL_FADE
+        if (s->loud & 2u) s->fade = 0u;            /* input again: back to full level at once */
+        if (s->fade) {
+            uint32_t left = s->fade - 1u, j;
+            int32_t g = (int32_t)(left * 2u);      /* Q15; |out| <= 65,535, so the product fits */
+            for (j = k; j < k + fr; ++j) {
+                int32_t pl = out_l[j] * g, pr = out_r[j] * g;
+                out_l[j] = RV2_TZ15(pl); out_r[j] = RV2_TZ15(pr);
+            }
+            s->fade = (left > fr ? left - fr : 0u) + 1u;
+        }
+#endif
     }
     /* Clean end. While input is present remember line-0 peak P. With no input:
      * (a) mean |line 0| <= 2 LSB for 0.1 s (rounding-noise floor reached), or
      * (b) the slowest band must have fallen from P to 1 LSB,
-     * switches the loop quantisers to truncation (end mode), so the residue dies
-     * to exact zero; then clear when every write stayed <= 1 LSB for 0.25 s,
-     * or at the hard cap (1.6 RT + 0.3 s). */
+     * ends the tail. RV2_TAIL_FADE: the output fades to zero over RV2_FADE_FRAMES
+     * with the loop still running normally, then everything is cleared. Without it
+     * (the prototype) the loop quantisers switch to truncation (end mode), so the
+     * residue dies to exact zero. Either way: clear when every write stayed <= 1 LSB
+     * for 0.25 s, or at the hard cap (1.6 RT + 0.3 s). */
     if (s->loud & 2u) {
         s->since_input = 0u; s->end = 0u; s->floor_blocks = 0u;
         s->peak_in = s->blk_peak;
@@ -423,11 +440,22 @@ RV2_API void rv2_process(rv2_state_t *s, const int32_t *in, int32_t *out_l, int3
         s->since_input += cores;
         if (s->blk_peak > s->peak_in) s->peak_in = s->blk_peak;
     }
+#if RV2_TAIL_FADE
+    if (s->fade == 1u) { rv2_clear(s); return; }   /* faded out: nothing left to hear */
+    if (!s->fade && s->since_input) {
+#else
     if (!s->end && s->since_input) {
+#endif
         uint32_t bits = 32u - (uint32_t)__builtin_clz((uint32_t)s->peak_in | 1u) - 2u;
         if (s->blk_abs <= 8u * cores) ++s->floor_blocks; else s->floor_blocks = 0u;
         if (s->floor_blocks * cores >= RV2_CORE_FS / 10u ||
-            s->since_input >= s->rt_slow / 10u * bits + RV2_CORE_FS / 10u) s->end = 1u;
+            s->since_input >= s->rt_slow / 10u * bits + RV2_CORE_FS / 10u) {
+#if RV2_TAIL_FADE
+            s->fade = RV2_FADE_FRAMES + 1u;
+#else
+            s->end = 1u;
+#endif
+        }
     }
     s->blk_peak = 0; s->blk_abs = 0u;
     if (s->loud & 1u) s->quiet = 0u; else s->quiet += cores;

@@ -1,5 +1,10 @@
 # FM-1 boot and update resource provenance
 
+Evidence recorded 16 November 2026 for the local FM-1 build 3029 from-V15 package
+(SHA-256 `39e7b4c72affcba8d1c343c58c12cf51e350ca7338c806063c8423b076998fd7`)
+and the archived build 2108 from-V15 package. Both have the same first 0x4000-byte
+boot area, SHA-256 `2c0d29a6993955a1877fffa5e6bb3e14846f3aba241e71288ded21ef24e918e5`.
+
 M-VAVE's [FM1 Open third-party notice, pinned revision](https://github.com/m-vave/fm1_open/blob/4c7496daac04a95ff10d1afdcc8f9ead2dbabc41/THIRD_PARTY.md)
 identifies `sdk/tools/pack/uboot.boot`, `ota.bin`, `cfg_tool.bin`, `boot-config.bin`,
 and `sdk/firmware/FM-1_015.fwsc` as Apache-2.0 resources. It requires the Apache
@@ -33,3 +38,7 @@ a distribution containing the M-VAVE material.
   Its LZ4 blocks use preceding decoded output as a dictionary; the expanded
   size and CRC pass. The `ota-FM-1_015` loader identity was observed on the FM-1,
   not extracted as a literal string from the binary.
+- These checks establish the identified boot/update component provenance and
+  modification record, not complete corresponding-source or all-component
+  licence compliance for a new release. Archive notices and source for the
+  actual release candidate, and check its exact hashes before distribution.

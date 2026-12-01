@@ -2,13 +2,13 @@
 #define DINGHY_HOST 1
 #define BR_PATTERN_TEST_IRQ_TRACK 1
 #define DINGHY_DEVICE_SAVE_TEST 1
-#define BR_PATTERN_SONG_EXPERIMENT 1
+#define BR_PATTERN_SONG 1
 #define BR_PATTERN_OWNER_HOST 1
-#define BR_PATTERN_BANK_EXPERIMENT 1
+#define BR_PATTERN_BANK 1
 #define BR_PATTERN_SNAPSHOT_MONOLITHIC_TEST 1
-#define FM1_PATTERN_TICK_CLAIM_PROTOTYPE 1
-#define BR_MIDI_CLOCK_EXPERIMENT 1
-#define FM1_PATTERN_AUDIO_IRQ_PROTOTYPE 1
+#define FM1_PATTERN_TICK_CLAIM 1
+#define BR_MIDI_CLOCK 1
+#define FM1_PATTERN_AUDIO_IRQ 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
 #undef main
@@ -91,10 +91,12 @@ static void submit(unsigned slot)
 }
 static void force_internal_bar(void)
 {
-    uint32_t q = br_tempo_quarter_frames();
+    /* A bar line inside the next block: the block that holds it consumes it (the swap is applied
+     * before that block's steps), unless the foreground holds the claim. */
+    uint32_t q = br_tempo_quarter_frames(), bars = br_pattern_irq_bar_count();
     assert(q > BR_BLOCK);
     br_global_beat = 3u; br_metro_frames = q - BR_BLOCK / 2u;
-    render(); if(!br_pattern_host_due) fprintf(stderr,"due missing: playing=%u beat=%u metro=%u err=%u queued=%u bar=%u\n",br_playing,br_global_beat,br_metro_frames,br_pattern_host_error,br_ps_state.queued,br_pattern_host_bars); assert(br_pattern_host_due);
+    render(); assert(!br_pattern_host_due && br_pattern_irq_bar_count() == bars + 1u);
     render(); assert(!br_pattern_host_due);
 }
 

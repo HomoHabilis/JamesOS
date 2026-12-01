@@ -1,8 +1,8 @@
 #define DINGHY_HOST 1
 #define DINGHY_DEVICE_SAVE_TEST 1
-#define FM1_PATTERN_TARGET_EXPERIMENT 1
-#define FM1_PATTERN_PROJECT_TARGET_EXPERIMENT 1
-#define FM1_PATTERN_DEVICE_CANDIDATE 1
+#define FM1_PATTERN_TARGET 1
+#define FM1_PATTERN_PROJECT_TARGET 1
+#define FM1_PATTERN_DEVICE 1
 #define FM1_PATTERN_V16_ONLY 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
