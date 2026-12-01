@@ -1,8 +1,10 @@
-# JamesOS / JamesOS-K 1.0, build 3536
+# JamesOS / JamesOS-K 1.0, build 3539
 
 JamesOS 1.0 makes the FM-1 a complete instrument: polyphonic synths, a drum kit, and a sequencer and arranger that carry a song from the first loop to the last bar. JamesOS-K 1.0 brings the same to SMK-37 family keyboards.
 
 It installs over JamesOS 1.0b and over M-VAVE's original firmware, and the projects saved on the instrument carry over.
+
+Build 3539 follows build 3536. A program on a computer can now read and set the engine each track plays and the sound each drum lane plays. It installs over build 3536 as an application update, and nothing else changes.
 
 ## How to update
 
@@ -77,7 +79,7 @@ An interrupted update can leave the instrument unresponsive.
 
 ## Screens
 
-- The TEMPO screen shows the version with the build number, for example V1.0 BUILD 3536.
+- The TEMPO screen shows the version with the build number, for example V1.0 BUILD 3539.
 - The FX MOD RATE picture turns at the rate of the effect.
 - The update, rescue and start-up screens use the same typeface as the rest of the instrument.
 
@@ -110,6 +112,7 @@ An interrupted update can leave the instrument unresponsive.
 ## From your computer
 
 - JamesOS 1.0 speaks JCP, the JamesOS Control Protocol. Software on a computer can read and change settings, steps, patterns, the arrangement and project slots while the instrument plays. The protocol is open: see [the control protocol](https://gjelly.com/JamesOS/protocol).
+- A program can read and set the engine a track plays, and which of its three sounds each drum lane plays. Setting an engine changes nothing else on the track.
 - `jamesos` is a command line built on it. One line reads or changes one musical thing, and the answer is what the instrument now holds: see [the command line](https://gjelly.com/JamesOS/cli).
 
 ## Known issues
@@ -122,4 +125,4 @@ An interrupted update can leave the instrument unresponsive.
 
 ## Files
 
-Builds: FM-1 `FM-1_9673536`, SMK-37 family `SMK-37 Pro_9653536`. Each instrument has two packages: one with the bootloader, for an instrument on 1.0b or the original firmware, and one without, for an instrument already on m-bootloader. The FM-1 has a third, for an FM-1 on the original V16 firmware: it also clears the space for saved projects, which V16 fills with its own data. The installer at https://gjelly.com/JamesOS/install picks the right one. The files and their SHA-256 sums are attached to the [GitHub release](https://github.com/aarongrando/JamesOS/releases/tag/v1.0).
+Builds: FM-1 `FM-1_9673539`, SMK-37 family `SMK-37 Pro_9653539`. Each instrument has two packages: one with the bootloader, for an instrument on 1.0b or the original firmware, and one without, for an instrument already on m-bootloader. The FM-1 has a third, for an FM-1 on the original V16 firmware: it also clears the space for saved projects, which V16 fills with its own data. The installer at https://gjelly.com/JamesOS/install picks the right one. The files and their SHA-256 sums are attached to the [GitHub release](https://github.com/aarongrando/JamesOS/releases/tag/v1.0-build-3539).

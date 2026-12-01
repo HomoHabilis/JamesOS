@@ -172,6 +172,41 @@ int main(void)
       CHECK(request(0x73, far, 2) == JCP_BAD_ARGUMENT && request(0x74, far, 2) == JCP_BAD_ARGUMENT);
       CHECK(request(0x74, q, 2) == JCP_OK && br_part[0].sound.preset == BR_FIRST_PLAITS + br_bank[1].model && br_part[0].sound.level == level);
       CHECK(request(0x74, kit, 2) == JCP_OK); run(50); }
+    /* ENGINE: the engines a track takes, by place in its list; setting one changes the engine and nothing else */
+    { uint8_t now[1] = {0}, name[2] = {0, 22}, far[2] = {0, 24}, kit[1] = {BR_DRUM_PART}, kit_far[2] = {BR_DRUM_PART, 1}, none[1] = {BR_PARTS};
+      br_sound_t before = br_part[0].sound;
+      uint32_t at = before.preset - BR_FIRST_PLAITS;
+      CHECK(request(0x45, now, 1) == JCP_OK && reply[1] == at && reply[2] == BR_PLAITS_MODEL_COUNT && reply[3] == before.preset && reply[4] == at &&
+            !strcmp((const char *)reply + 5, br_sound_name(before.preset)));
+      CHECK(request(0x45, name, 2) == JCP_OK && reply[1] == 22 && reply[3] == BR_FIRST_PLAITS + 22u && reply[4] == at && !strcmp((const char *)reply + 5, "SNARE"));
+      CHECK(br_part[0].sound.preset == before.preset);                       /* asking for a name sets nothing */
+      CHECK(request(0x45, far, 2) == JCP_BAD_ARGUMENT && request(0x46, far, 2) == JCP_BAD_ARGUMENT && request(0x46, now, 1) == JCP_BAD_ARGUMENT);
+      CHECK(request(0x45, none, 1) == JCP_BAD_ARGUMENT);
+      CHECK(request(0x46, name, 2) == JCP_OK && reply[1] == 22 && reply[4] == 22 && reply[3] == BR_FIRST_PLAITS + 22u && !strcmp((const char *)reply + 5, "SNARE"));
+      before.preset = BR_FIRST_PLAITS + 22u;
+      CHECK(!memcmp(&before, &br_part[0].sound, sizeof before));              /* every other setting of the sound is as it was */
+      name[1] = (uint8_t)at;
+      CHECK(request(0x46, name, 2) == JCP_OK && br_part[0].sound.preset == BR_FIRST_PLAITS + at);
+      CHECK(request(0x45, kit, 1) == JCP_OK && reply[1] == 0 && reply[2] == 1 && reply[3] == BR_KIT_PLAITS && !strcmp((const char *)reply + 5, "PLAITS KIT"));
+      CHECK(request(0x46, kit_far, 2) == JCP_BAD_ARGUMENT && br_part[BR_DRUM_PART].sound.preset == BR_KIT_PLAITS); }
+    /* DRUM_VOICE: the sound of a drum lane, one of three; the kit's other settings stay */
+    { uint8_t lane[1] = {1}, clap[2] = {1, 1}, rim[2] = {1, 2}, far[2] = {1, 3}, none[1] = {BR_DRUM_LANES}, tom[2] = {3, 2};
+      br_sound_t before = br_part[BR_DRUM_PART].sound;
+      uint32_t was = br_drum_lane_choice(before.drum_voice_mask, 1u);
+      CHECK(request(0x47, lane, 1) == JCP_OK && reply[1] == was && reply[2] == 3 && reply[3] == was && !strcmp((const char *)reply + 4, br_drum_voice_label(before.drum_voice_mask, 1u)));
+      CHECK(request(0x47, clap, 2) == JCP_OK && reply[1] == 1 && reply[3] == was && !strcmp((const char *)reply + 4, "CLAP"));
+      CHECK(request(0x47, tom, 2) == JCP_OK && !strcmp((const char *)reply + 4, "TOM"));
+      CHECK(br_part[BR_DRUM_PART].sound.drum_voice_mask == before.drum_voice_mask);
+      CHECK(request(0x47, far, 2) == JCP_BAD_ARGUMENT && request(0x48, far, 2) == JCP_BAD_ARGUMENT && request(0x47, none, 1) == JCP_BAD_ARGUMENT && request(0x48, lane, 1) == JCP_BAD_ARGUMENT);
+      CHECK(request(0x48, rim, 2) == JCP_OK && reply[1] == 2 && reply[3] == 2 && !strcmp((const char *)reply + 4, "RIM"));
+      CHECK(br_drum_lane_choice(br_part[BR_DRUM_PART].sound.drum_voice_mask, 1u) == 2u && br_drum_lane_choice(br_part[BR_DRUM_PART].sound.drum_voice_mask, 0u) == br_drum_lane_choice(before.drum_voice_mask, 0u));
+      before.drum_voice_mask = br_part[BR_DRUM_PART].sound.drum_voice_mask;
+      CHECK(!memcmp(&before, &br_part[BR_DRUM_PART].sound, sizeof before));
+      { uint8_t knob[5] = {BR_DRUM_PART, 0, BR_PAGE_ROUTE, 3, 1};            /* the KIT LEVEL screen labels the lane with it */
+        CHECK(request(0x70, knob, 5) == JCP_OK && !strcmp((const char *)reply + 14, "RIM")); }
+      rim[1] = (uint8_t)was;
+      CHECK(request(0x48, rim, 2) == JCP_OK && br_part[BR_DRUM_PART].sound.drum_voice_mask == (br_part[BR_DRUM_PART].sound.drum_voice_mask & BR_DRUM_CHOICE_MASK) && br_drum_lane_choice(br_part[BR_DRUM_PART].sound.drum_voice_mask, 1u) == was);
+      }
     /* PANEL: the page shown moves on request; a screen that does not exist is refused and nothing moves */
     { uint8_t go[4] = {1, 0, BR_PAGE_ENV, 1}, bad[4] = {1, 0, BR_PAGE_ENV, 9}, far[4] = {9, 0, 0, 0};
       CHECK(request(0x42, go, 4) == JCP_OK && br_ui.part == 1u && br_ui.page == BR_PAGE_ENV && br_ui.screen[BR_PAGE_ENV] == 1u);
@@ -266,6 +301,7 @@ int main(void)
     /* project slots: the SAVE menu's own save and load, asked for by the protocol */
     { const uint8_t hello[8] = {0x34, 0x12, 1, 1, 1, 'T', 0, 0}; uint8_t q[13] = {4, 'D', 'A', 'W', 'N', ' ', '1'};
       CHECK(request(0x01, hello, 8) == JCP_OK && (reply[10] & 0x10u));                     /* capability 0x100000 */
+      CHECK(reply[11] & 0x02u);                                                            /* capability 0x2000000: engines and drum lane sounds */
       CHECK(request(0x50, 0, 0) == JCP_OK && reply[1] == 0 && reply[2] == 12 && reply_n == 3);
       q[0] = 12; CHECK(request(0x51, q, 1) == JCP_BAD_ARGUMENT && request(0x52, q, 1) == JCP_BAD_ARGUMENT);
       q[0] = 4;  CHECK(request(0x51, q, 0) == JCP_BAD_LENGTH && request(0x51, q, 2) == JCP_BAD_LENGTH);

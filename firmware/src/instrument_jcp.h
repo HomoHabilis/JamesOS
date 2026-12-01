@@ -23,6 +23,8 @@
  *   50 PROJECT_INFO  51 PROJECT_LOAD  52 PROJECT_SAVE   the loaded slot; load a slot; save to a slot (capability 0x100000)
  *   75 KNOB_GET_MANY  76 KNOB_SET_MANY          many knobs in one exchange (capability 0x200000)
  *   36 STEPS_SPARSE                             every step that is on, in lanes chosen, streamed as several replies (0x400000)
+ *   45 ENGINE  46 ENGINE_SET                    a track's engine, by its place in the list of engines the track takes (capability 0x2000000)
+ *   47 DRUM_VOICE  48 DRUM_VOICE_SET            the sound a drum lane plays, one of three for each lane
  *   60 SESSION_READ                             the whole session record in 112-byte parts (capability 0x100)
  * Speed (28 Nov 2026): a request is released before its reply is sent, so the client's next request is never
  * refused because the last one still holds the receive buffer; a reply with no room in the USB queue is kept and
@@ -710,7 +712,7 @@ static void jcp_handle(uint32_t head, uint32_t seq, uint32_t cmd, const uint8_t 
         o[1] = b[0]; o[2] = b[1]; o[3] = 1u; o[4] = 1u;             /* token, client 1, version 1 */
         o[5] = BR_PRODUCT_SMK37 ? 2u : 1u;
         o[6] = (uint8_t)JCP_SESSION_FORMAT; o[7] = 0u;
-        jcp_w32(o + 8u, (0xFF3BDu & ~0x280u) | JCP_PROJECTS << 20 | 0xE00000u | JCP_STORED << 24);   /* 0x1000000: steps of any pattern; 0x280: bits 7, 9 had no command (spec 5.2); 0x100 session read, 0x200000 knob batches, 0x400000 sparse steps, 0x800000 PING counters */                                  /* parameters by position, steps, patterns, arrangement, transport, chord steps, playhead and panel (0x2000), sounds of the bank (0x4000), mixer (0x8000), notices of what changes on the unit (0x10000, asked for with flag 2 of HELLO), modes (0x20000), transport start at a song block (0x40000), block settings (0x80000), project slots (0x100000) */
+        jcp_w32(o + 8u, (0xFF3BDu & ~0x280u) | JCP_PROJECTS << 20 | 0xE00000u | JCP_STORED << 24 | 1u << 25);   /* 0x2000000: a track's engine and a drum lane's sound, read and set */   /* 0x1000000: steps of any pattern; 0x280: bits 7, 9 had no command (spec 5.2); 0x100 session read, 0x200000 knob batches, 0x400000 sparse steps, 0x800000 PING counters */                                  /* parameters by position, steps, patterns, arrangement, transport, chord steps, playhead and panel (0x2000), sounds of the bank (0x4000), mixer (0x8000), notices of what changes on the unit (0x10000, asked for with flag 2 of HELLO), modes (0x20000), transport start at a song block (0x40000), block settings (0x80000), project slots (0x100000) */
         jcp_w32(o + 12u, 0);                                        /* registry hash: none yet */
         o[16] = BR_PARTS; o[17] = BR_SYNTH_PARTS; o[18] = BR_DRUM_LANES; o[19] = BR_STEPS;
 #ifdef BR_PATTERN_SONG
@@ -751,6 +753,42 @@ static void jcp_handle(uint32_t head, uint32_t seq, uint32_t cmd, const uint8_t 
             RING_PUBLISH(); br_part[p].revision++;
             br_ui.redraw = 1u;
         }
+    } else if (cmd == 0x45u || cmd == 0x46u) {                      /* ENGINE: track (its engine now), or track and a place in the list of engines the track takes -> place, engines in the list, MIDI program, the place of the track's engine now, name. ENGINE_SET: track, place; the same reply for the engine set (capability 0x2000000) */
+        uint32_t p, preset, count = 0u, want = 255u, at = 255u, chosen = BR_PRESET_COUNT;
+        if ((cmd == 0x46u ? n != 2u : n != 1u && n != 2u) || b[0] >= BR_PARTS) { o[0] = JCP_BAD_ARGUMENT; goto send; }
+        p = b[0];
+        if (cmd == 0x46u) {
+            for (preset = 0u; preset < BR_PRESET_COUNT; ++preset) if (br_preset_allowed_on_part(p, preset) && count++ == b[1]) chosen = preset;
+            if (chosen == BR_PRESET_COUNT) { o[0] = JCP_BAD_ARGUMENT; goto send; }
+            if (jcp_hands_on()) { o[0] = JCP_BUSY; goto send; }
+            if (br_sel.active) br_sel_close();                      /* a sound being tried in the browser would be put back over it */
+            if (br_part[p].sound.preset != chosen) br_load_preset(p, chosen);   /* what the engine control and a MIDI program change do: only the engine changes */
+        }
+        want = cmd == 0x45u && n == 2u ? b[1] : 255u; count = 0u; chosen = BR_PRESET_COUNT;
+        for (preset = 0u; preset < BR_PRESET_COUNT; ++preset) if (br_preset_allowed_on_part(p, preset)) {
+            if (preset == br_part[p].sound.preset) at = count;
+            if (want == 255u ? preset == br_part[p].sound.preset : count == want) chosen = preset;
+            ++count;
+        }
+        if (chosen == BR_PRESET_COUNT) { o[0] = want == 255u ? JCP_NOT_AVAILABLE : JCP_BAD_ARGUMENT; goto send; }
+        o[1] = (uint8_t)(want == 255u ? at : want); o[2] = (uint8_t)count; o[3] = (uint8_t)chosen; o[4] = (uint8_t)at;
+        len = jcp_text(o, 5u, br_sound_name(chosen));               /* as the HOME page writes it */
+    } else if (cmd == 0x47u || cmd == 0x48u) {                      /* DRUM_VOICE: lane (its sound now), or lane and choice 0..2 -> choice, choices, the lane's choice now, name. DRUM_VOICE_SET: lane, choice; the same reply (capability 0x2000000) */
+        uint32_t lane, choice, now;
+        br_sound_t *kit = &br_part[BR_DRUM_PART].sound;
+        if ((cmd == 0x48u ? n != 2u : n != 1u && n != 2u) || b[0] >= BR_DRUM_LANES || (n == 2u && b[1] >= 3u)) { o[0] = JCP_BAD_ARGUMENT; goto send; }
+        lane = b[0]; now = br_drum_lane_choice(kit->drum_voice_mask, lane); if (now >= 3u) now = 0u;
+        if (cmd == 0x48u && b[1] != now) {
+            if (jcp_hands_on() || br_retrig_editing()) { o[0] = JCP_BUSY; goto send; }
+            br_part[BR_DRUM_PART].revision++;                       /* as the lane's sound control does */
+            kit->drum_voice_mask = br_drum_set_lane_choice(kit->drum_voice_mask, lane, b[1]);
+            RING_PUBLISH(); br_part[BR_DRUM_PART].revision++;
+            br_ui.edit_key = 0xFFFFFFFFu; br_ui.redraw = 1u;
+            now = b[1];
+        }
+        choice = n == 2u ? b[1] : now;
+        o[1] = (uint8_t)choice; o[2] = 3u; o[3] = (uint8_t)now;
+        len = jcp_text(o, 4u, br_drum_voice_name[br_drum_voice_id(br_drum_set_lane_choice(0u, lane, choice), lane)]);
     } else if (cmd == 0x43u) {                                      /* MIXER: nothing to read; or track mutes, track solos, drum mutes, drum solos (one bit each) to set */
         uint32_t p, tracks = (1u << BR_PARTS) - 1u, lanes = (1u << BR_DRUM_LANES) - 1u;
         if (n != 0u && n != 4u) { o[0] = JCP_BAD_LENGTH; goto send; }
@@ -1007,7 +1045,7 @@ static void jcp_handle(uint32_t head, uint32_t seq, uint32_t cmd, const uint8_t 
     } else o[0] = JCP_UNKNOWN_COMMAND;
 send:
     br_jcp.heard = fm1_ms;
-    if (jcp_watch.primed && o[0] == JCP_OK && (cmd == 0x71u || cmd == 0x76u || cmd == 0x31u || cmd == 0x43u || cmd == 0x44u || cmd == 0x39u || cmd == 0x3Bu || cmd == 0x74u)) jcp_watch_rebase(cmd, b, n);
+    if (jcp_watch.primed && o[0] == JCP_OK && (cmd == 0x71u || cmd == 0x76u || cmd == 0x31u || cmd == 0x43u || cmd == 0x44u || cmd == 0x39u || cmd == 0x3Bu || cmd == 0x74u || cmd == 0x46u || cmd == 0x48u)) jcp_watch_rebase(cmd, b, n);
     jcp_reply(head, seq, cmd, len);
 }
 
