@@ -396,6 +396,15 @@ INCREMENTAL_SHIFT_TICK_BODY = "cc1e5f0d74b68ab518bd645a9ac0a1042fbd38261b2ba70df
 INCREMENTAL_SHIFT_TICK_BODY_ALSO = ("e99e4ef3ee69d027be6a5daf952e880800c3fbb18dc84e99a317a06c5520418f",)
 # Same nine latch instructions as the inspected helper; only the trailing .Lfunc_end number moved.
 INCREMENTAL_SHIFT_LATCH_BODY = "8253da485d9e82dc62d323513ef4b672ed3f9d03120a386826f591307aba1893"
+# JieLi listings of the 1.0 source (upstream build 3539 and this fork's port of it, CI 2026-12-02, compared
+# line by line): the same instructions and the same port stores as above. 1.0 grew the merged globals ahead
+# of the shadow, so the shadow store and both resync stores moved by 4 (152 -> 156, 156 -> 160) and the
+# .Lfunc_end and .L_MergedGlobals labels are renumbered. The fork's tick differs from upstream's in one
+# halfword load (h[r8+32] -> h[r8+34]), a field of the same merged globals, read twice.
+INCREMENTAL_SHIFT_BIT_BODY_1_0 = "3ca1052db6044427b5c2d4a468951eed88fbc75fb2a67e3284719c0497f717e1"
+INCREMENTAL_SHIFT_LATCH_BODY_1_0 = "92e5fda1fc295488e3476b1b9c95be198bbcf865be4139a14d4845bbf174a628"
+INCREMENTAL_SHIFT_TICK_BODY_1_0 = ("641cdb512ff86b4c2a92da2b37d314ac303e49cf035d470cf98eb4da7270e001",   # upstream 3539
+                                   "be2294e834aac43d64de38b05f907acb22b7ec408de495e842d30ad7d7ab8110")   # this fork
 
 
 # Set by tools/build.py when the image is compiled by pi32v2-llvm (LLVM 23) instead of JieLi's clang 4.0.1.
@@ -480,7 +489,7 @@ def _shadow_gpio_codegen(candidate: Path, *, compact: bool = False, expired_pwm:
                    r"r1 = 0x50000\s+"
                    r"r3 = r2 \| 0x8(?:\s+#)?\s+"
                    r"\[r1\+0\] = r2\s+\[r1\+0\] = r3\s+"
-                   r"r2 &= -9\s+\[r1\+0\] = r2\s+\[r0\+152\] = r2")
+                   r"r2 &= -9\s+\[r1\+0\] = r2\s+\[r0\+(?:152|156)\] = r2")
     if compact:
         bit_pattern = (r"r2 = \[r0\+152\]\s+r2 = r2 & 0xFFFFFFE7\s+"
                        r"r2 <= insert\(r1, p:4, l:1\)\s+r1 = 0x50000\s+"
@@ -488,7 +497,7 @@ def _shadow_gpio_codegen(candidate: Path, *, compact: bool = False, expired_pwm:
                        r"\[r0\+152\] = r2\s+rts")
     latch_pattern = (r"r2 = r1 \| 0x2\s+r3 = 0x50000\s+"
                      r"\[r3\+0\] = r2\s+r1 &= -3\s+"
-                     r"\[r3\+0\] = r1\s+\[r0\+152\] = r1")
+                     r"\[r3\+0\] = r1\s+\[r0\+(?:152|156)\] = r1")
     if len(re.findall(r"(?m)^\[[^\n]+\]\s*=", bit)) != (3 if compact else 4) or re.search(r"\b(?:call|goto)\b", bit) or len(re.findall(r"\bif\s*\(", bit)) != 1:
         errors.append("unexpected additional bit-helper store or control transfer")
     if len(re.findall(r"(?m)^\[[^\n]+\]\s*=", latch)) != 3 or re.search(r"\b(?:call|goto|if)\b", latch):
@@ -510,9 +519,11 @@ def _shadow_gpio_codegen(candidate: Path, *, compact: bool = False, expired_pwm:
             errors.append("incremental shift requires the noncompact expired-PWM shadow audit")
         expected_bodies["fm1_input_tick"] = INCREMENTAL_SHIFT_TICK_BODY
         expected_bodies["fm1__sr_latch"] = INCREMENTAL_SHIFT_LATCH_BODY
+    also_1_0 = {"fm1__sr_bit": (INCREMENTAL_SHIFT_BIT_BODY_1_0,), "fm1__sr_latch": (INCREMENTAL_SHIFT_LATCH_BODY_1_0,),
+                "fm1_input_tick": INCREMENTAL_SHIFT_TICK_BODY_1_0 + INCREMENTAL_SHIFT_TICK_BODY_ALSO}
     for name, text in (("fm1__sr_bit", bit), ("fm1__sr_latch", latch), ("fm1_input_tick", tick)):
         digest = hashlib.sha256(text.encode()).hexdigest()
-        also = INCREMENTAL_SHIFT_TICK_BODY_ALSO if (name == "fm1_input_tick" and incremental_shift) else ()
+        also = also_1_0[name] if incremental_shift else ()
         if digest != expected_bodies[name] and digest not in also:
             errors.append("target function body differs from inspected listing: " + name)
     resync_pattern = (r"r0 = 0x50000\s+r3 = \[r0\+0\]\s+\[r7\+152\] = r3\s+"
@@ -521,8 +532,9 @@ def _shadow_gpio_codegen(candidate: Path, *, compact: bool = False, expired_pwm:
     if incremental_shift:
         # Inspected 3400 listing: same two port reads and shadow stores with
         # renamed registers, plus the sign-extended column byte kept in r4.
-        resync_pattern = (r"r0 = 0x50000\s+r1 = \[r0\+0\]\s+\[r8\+152\] = r1\s+"
-                          r"r0 = \[r0\+448\]\s+\[r8\+156\] = r0\s+r0 = 0\s+call fm1__led_lines")
+        # The 1.0 listings: the same, with both shadow stores 4 bytes later (152/156 -> 156/160).
+        resync_pattern = (r"r0 = 0x50000\s+r1 = \[r0\+0\]\s+\[r8\+(?:152\] = r1\s+r0 = \[r0\+448\]\s+\[r8\+156|"
+                          r"156\] = r1\s+r0 = \[r0\+448\]\s+\[r8\+160)\] = r0\s+r0 = 0\s+call fm1__led_lines")
     resync = re.search(resync_pattern, tick)
     if not resync or tick.find("call fm1__led_lines") != resync.end() - len("call fm1__led_lines"):
         errors.append("shadow resync codegen differs from inspected sequence before first LED call")
