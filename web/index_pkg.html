@@ -44,7 +44,7 @@
 <main>
   <h1>JamesOS for the M-VAVE FM-1</h1>
   <p class="sub" id="build"></p>
-  <p class="note">This is a community build that adds MIDI output (sequencer notes and MIDI clock) to JamesOS 1.0a, an alpha.
+  <p class="note">This is a community build that adds MIDI output (sequencer notes, chords and MIDI clock) to JamesOS 1.0.
     It has not been qualified on hardware. Installing firmware can overwrite saved projects or leave the FM-1 unresponsive. Use it at your own risk.</p>
 
   <h2>Install or update</h2>
@@ -53,9 +53,13 @@
     <li>Close other apps and tabs that use MIDI.</li>
     <li>Press Install and allow MIDI access.</li>
   </ol>
-  <p class="small">An FM-1 on the official firmware gets JamesOS in two passes: the first writes the JamesOS base with its boot
-    configuration, the second updates it to this build. Press Install again when the first pass is done.
-    An FM-1 on another official version (such as V16), SLOOP or another community firmware must return to the official V15 first (below).</p>
+  <p class="small">JamesOS 1.0 runs from <a href="https://github.com/jvitkauskas/m-bootloader" target="_blank" rel="noopener">m-bootloader 3.0</a>,
+    as upstream's does. An FM-1 on the official V15 or on JamesOS 1.0b gets this build together with m-bootloader, which replaces
+    the boot area; the page asks first, and after that it cannot put 1.0b back. The saved projects stay where they are.
+    An FM-1 on the official V16 gets a package that also clears the project area, which V16 fills with its own data.
+    An FM-1 on JamesOS 1.0a, SLOOP or another firmware must return to the official V15 first (below).</p>
+  <p class="small">If the FM-1 shows m-bootloader's menu, or does not start: choose MIDI MODE (it opens by itself after a failed start)
+    and press Install. It writes this build and keeps m-bootloader.</p>
   <p><button id="go" disabled>Install</button></p>
   <progress id="bar" max="100" value="0"></progress>
   <p id="status" role="status" aria-live="polite"></p>
@@ -66,20 +70,32 @@
   <hr>
   <h2>Return to the official firmware (V15)</h2>
   <p class="small">This page carries the official V15 itself and checks that it is the exact official file before writing it.</p>
-  <p class="small">The official firmware cannot open the projects of JamesOS or SLOOP. Back them up first with that firmware's own tools.
-    From JamesOS this return is not yet confirmed on hardware; from SLOOP it is SLOOP's own documented path.</p>
+  <p class="small">The official firmware cannot open the projects of JamesOS or SLOOP. Back them up first with that firmware's own tools.</p>
+  <p class="small"><b>From JamesOS 1.0</b>, which refuses M-VAVE's updater: switch the FM-1 off, hold PLAY while switching it on,
+    choose MIDI MODE in m-bootloader's menu, then press the button below. This writes the official V15 and keeps m-bootloader,
+    which runs the official firmware. It does not clear the project area. To put M-VAVE's own bootloader back as well, update the
+    FM-1 on V15 with M-VAVE's M-UPGRADE afterwards (to V16, or to V15 again with its force upgrade): an official update rewrites the
+    whole flash, bootloader included. Going from V16 back to V15 leaves damaged presets unless a backup restores them.</p>
+  <p class="small"><b>From JamesOS 1.0b, SLOOP or the official V16</b> the button below works with the firmware running.</p>
+  <p class="small">The last resort works with any firmware: hold REC while switching on for the chip's download mode, and restore a full
+    flash backup with <a href="https://github.com/jvitkauskas/m-flasher" target="_blank" rel="noopener">M-Flasher</a>
+    (make one first with its Backup full flash). None of these returns from JamesOS 1.0 has been tried on hardware yet.</p>
   <p class="small"><label><input id="stock-saved" type="checkbox"> I backed up what I want to keep</label></p>
   <p><button id="stock-go" disabled>Install the official V15</button></p>
   <p class="small"><label>If the page cannot read its copy, select
     <a id="stock-link" href="#" target="_blank" rel="noopener">FM-1_015.fwsc</a> yourself, unmodified:<br>
     <input id="stock-file" type="file" accept=".fwsc"></label></p>
-  <p class="small">M-VAVE's own updater, M-UPGRADE, works too.</p>
+  <p class="small">With an FM-1 that runs an official version, M-VAVE's own updater, M-UPGRADE, works too.</p>
 
   <hr>
   <p class="small" style="margin-top:18px">The official FM-1 V15 firmware (FM-1_015.fwsc) is © 珠海笙科智能科技有限公司 (M-VAVE),
     redistributed unmodified under the <a href="licenses/Apache-2.0.txt">Apache License 2.0</a> from
     <a href="https://github.com/m-vave/fm1_open" target="_blank" rel="noopener">github.com/m-vave/fm1_open</a>
-    (sdk/firmware/FM-1_015.fwsc). <a href="licenses/FM-1_015-NOTICE.txt">Notice</a>.</p>
+    (sdk/firmware/FM-1_015.fwsc). <a href="licenses/FM-1_015-NOTICE.txt">Notice</a>.
+    The packages with m-bootloader carry m-bootloader 3.0 (fm1-uboot.boot), © 2026 Julius Vitkauskas, under the
+    <a href="licenses/m-bootloader-MIT.txt">MIT License</a>, from
+    <a href="https://github.com/jvitkauskas/m-bootloader" target="_blank" rel="noopener">github.com/jvitkauskas/m-bootloader</a>,
+    and M-VAVE's update loader from upstream's JamesOS 1.0b build 3124 package.</p>
   <p class="small">JamesOS is a Gjelly project by Aaron Grando, built on Dinghy and the Felucca platform with SLOOP contributions.
     This installer is derived from the Felucca / SLOOP web installer by Leo Kuroshita (@kurogedelic), Hügelton Instruments.
     M-VAVE and FM-1 are trademarks of their respective owners; this project is not affiliated with them.<br>
@@ -93,12 +109,13 @@ const TEXT = {
   loadfail: "Could not load: ", badpkg: "A firmware file is damaged. Reload the page.",
   start: "Starting", verify: "Verifying", loader: "Switching to update mode", write: "Writing", reboot: "Restarting",
   done: "Done: the FM-1 runs ", stopped: "Stopped. Replug the USB cable and press the same button again.",
-  baseDone: "First pass done: the JamesOS base is installed. Press Install again to update it to this build.",
   viaV15: "This FM-1 runs an official version JamesOS is not made for. Nothing was written. Install the official V15 first (below), then press Install: ",
+  via10a: "This FM-1 runs JamesOS 1.0a, which cannot take 1.0 directly. Nothing was written. Return it to the official V15 first (below), then press Install: ",
   viaStock: "This FM-1 runs another community firmware. Return it to the official V15 first (below), then press Install: ",
   unknown: "This FM-1 reports a firmware this page does not know. Nothing was written: ",
   error: "Error: ",
-  oldProjects: "This FM-1 runs JamesOS 1.0a. This build is based on JamesOS 1.0b, which lists 1.0a projects as OLD FORMAT and does not load them until they are converted with the JamesOS browser Editor. Save your work into named slots and keep a backup first. Install now?",
+  moveConfirm: "This install also replaces the FM-1's boot area with m-bootloader 3.0. After that this page cannot put JamesOS 1.0b back, and the way back to the official firmware goes through m-bootloader's MIDI mode (see below). The saved projects stay; projects saved with 1.0 cannot be opened by 1.0b. Press SAVE on the FM-1 first. Install now?",
+  v16Confirm: "This FM-1 runs the official V16. The install replaces the boot area with m-bootloader 3.0 and clears the project area, which V16 fills with its own data. Back up first if you want to return to V16. Install now?",
   cancelled: "Cancelled. Nothing was written.",
   denied: "MIDI (SysEx) access was not allowed. Allow MIDI in the site settings and press the button again.",
   notfound: "FM-1 not found. Check the USB cable (a data cable), close other apps that use MIDI, and try again.",
@@ -113,6 +130,7 @@ const TEXT = {
   stockGet: "Reading the official V15", stockGetFail: "Could not read the official V15. Nothing was written. Select the file below instead: ",
   stockConfirm: "Install the official V15 on the FM-1? It cannot open JamesOS or SLOOP projects. Did you back up?",
   stockFinish: "The FM-1 is in the update mode of a community firmware. Finish that update with its own installer first, then return to the official V15.",
+  stockMidiMode: "This FM-1 runs JamesOS 1.0, which does not take the official firmware. Nothing was written. Switch it off, hold PLAY while switching it on, choose MIDI MODE, then press this button again.",
 };
 const say = (key, arg = "") => { $("status").textContent = TEXT[key] + arg; };
 const log = (line) => { $("log").textContent += line + "\n"; };
@@ -121,11 +139,13 @@ $("build").textContent = `${meta.version} (${meta.app.product})`;
 $("source").href = meta.source;
 $("source").textContent = meta.source.replace(/^https:\/\//, "");
 
-const images = { app: null, base: null };
+const images = { app: null, move: null, v16: null };
+const KINDS = Object.keys(images);
+const loaders = Object.fromEntries(KINDS.map((k) => [k, meta[k].loader]));
 let writing = false, stock = null;
 const lockAll = (on) => {
   writing = on;
-  $("go").disabled = on || !images.app || !images.base;
+  $("go").disabled = on || !images.app;
   $("stock-go").disabled = on || !$("stock-saved").checked;
   $("stock-file").disabled = on;
 };
@@ -146,9 +166,8 @@ async function loadPackage(entry) {
 (async () => {
   if (!navigator.requestMIDIAccess) { say("nomidi"); return; }
   try {
-    images.app = await loadPackage(meta.app);
-    images.base = await loadPackage(meta.base);
-    if (!images.app || !images.base) { images.app = images.base = null; say("badpkg"); return; }
+    for (const k of KINDS) images[k] = await loadPackage(meta[k]);
+    if (KINDS.some((k) => !images[k])) { for (const k of KINDS) images[k] = null; say("badpkg"); return; }
     say("ready", meta.version);
     lockAll(writing);
   } catch (e) { say("loadfail", e.message); }
@@ -173,7 +192,8 @@ const midiAccess = async () => {
   try { return await navigator.requestMIDIAccess({ sysex: true }); }
   catch (e) { say("denied"); return null; }
 };
-const finished = (which) => { if (which === "base") say("baseDone"); else say("done", meta.app.product); };
+/* m-bootloader's MIDI mode reads the whole package twice: to check it, then to write it */
+const readsFor = (len, loader) => MIDI_MODE(loader || "") ? 74 + 2 * Math.ceil(len / 512) : totalReads(len);
 
 $("go").addEventListener("click", async () => {
   if (writing) return;
@@ -186,10 +206,10 @@ $("go").addEventListener("click", async () => {
     const ota = await up.find((id) => /^ota-/i.test(id.model));
     if (ota) {                                         /* an update was cut off: finish it with the matching package */
       ota.link.close();
-      const which = packageForLoader(ota.id.text, meta.app.loader);
+      const which = packageForLoader(ota.id.text, loaders);
       if (!which) { say("foreign", ota.id.text); lockAll(false); return; }
-      reads = totalReads(images[which].length);
-      if (await up.resume(images[which], step, { product: meta[which].product })) finished(which);
+      reads = readsFor(images[which].length, ota.id.text);
+      if (await up.resume(images[which], step, { product: meta[which].product })) say("done", meta[which].product);
       else say("stopped");
     } else {
       /* an FM-1 first: another device (an SMK-37 Pro on JamesOS-K) can answer on a similar port */
@@ -201,18 +221,23 @@ $("go").addEventListener("click", async () => {
       }
       dev.link.close();
       const which = packageFor(dev.id.text);
-      if (!which) { say({ felucca: "viaStock", "official-other": "viaV15" }[firmwareKind(dev.id.text)] || "unknown", dev.id.text); lockAll(false); return; }
-      if (oldProjectFormat(dev.id.text) && !confirm(TEXT.oldProjects)) { say("cancelled"); lockAll(false); return; }
+      if (!which) {
+        const why = { felucca: "viaStock", "official-other": "viaV15", "jamesos-1.0a": "via10a" }[firmwareKind(dev.id.text)];
+        say(why || "unknown", dev.id.text); lockAll(false); return;
+      }
+      const ask = { move: TEXT.moveConfirm, v16: TEXT.v16Confirm }[which];
+      if (ask && !confirm(ask)) { say("cancelled"); lockAll(false); return; }
       reads = totalReads(images[which].length);
-      await up.install(images[which], meta[which].product, step);
-      finished(which);
+      await up.install(images[which], meta[which].product, step, { loader: meta[which].loader });
+      say("done", meta[which].product);
     }
   } catch (e) { failed(e); }
   lockAll(false);
 });
 
-/* Back to the official V15: only the exact official file, through the same update path as M-UPGRADE;
-   an FM-1 left in the official updater's mode is finished. */
+/* Back to the official V15: only the exact official file, through the same update path as M-UPGRADE, or
+   through m-bootloader's MIDI mode for an FM-1 on JamesOS 1.0; an FM-1 left in the official updater's mode
+   is finished. */
 $("stock-link").href = STOCK_V15_URL;
 $("stock-saved").addEventListener("change", () => lockAll(writing));
 $("stock-file").addEventListener("change", async () => {
@@ -237,16 +262,22 @@ $("stock-go").addEventListener("click", async () => {
   if (!midi) { lockAll(false); return; }
   try {
     const up = new Updater(midi, log);
-    reads = totalReads(stock.image.length);
     const ota = await up.find((id) => /^ota-/i.test(id.model));
     if (ota) {
       ota.link.close();
-      if (OUR_LOADER(ota.id)) say("stockFinish");     /* a Felucca-family loader: finish that update first */
+      reads = readsFor(stock.image.length, ota.id.text);
+      if (stockRoute(ota.id.text) === "finish") say("stockFinish");     /* another firmware's loader: finish that update first */
       else if (await up.resume(stock.image, step, { product: stock.product })) say("done", stock.product);
       else say("stopped");
     } else {
-      await up.install(stock.image, stock.product, step);
-      say("done", stock.product);
+      const dev = await up.find((id) => id.model === "FM-1");
+      if (dev) dev.link.close();
+      reads = totalReads(stock.image.length);
+      if (dev && stockRoute(dev.id.text) === "midimode") say("stockMidiMode");
+      else {
+        await up.install(stock.image, stock.product, step);
+        say("done", stock.product);
+      }
     }
   } catch (e) { failed(e); }
   lockAll(false);

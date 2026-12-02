@@ -3,20 +3,20 @@
 //
 // Node checks of the installer's JS (no browser, no hardware). Run from the repo root:
 //   node web/test_web.mjs
-// - fm1pkg.js: productOf and logicalImage on the base package (FM1_BASE_PACKAGE, default
-//   build/base/jamesos-base-from-v15.fwsc as web/base_package.py writes it; skipped when absent), and
-//   loadStockPackage with the official V15 (FM1_STOCK_V15, default build/base/FM-1_015.fwsc as
+// - fm1pkg.js: productOf and logicalImage on upstream's 3124 from-V15 package (FM1_STOCK_3124, default
+//   build/mboot/JamesOS-1.0b-build-3124-from-v15.fwsc as web/base_package.py --mboot writes it; skipped when
+//   absent), and loadStockPackage with the official V15 (FM1_STOCK_V15, default build/base/FM-1_015.fwsc as
 //   web/base_package.py --v15 writes it; skipped when absent)
 // - fm1ota.js: installs, resumes and unplugs against a simulated FM-1
-// - installer.js: which package each firmware and each update loader gets, over the whole route
-//   SLOOP -> official V15 -> JamesOS base -> this build
+// - installer.js: which package each firmware and each update loader gets, over the routes
+//   SLOOP -> official V15 -> this build with m-bootloader -> this build, and JamesOS 1.0 -> MIDI mode -> V15
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logicalImage, productOf, validateStockPackage, loadStockPackage, STOCK_V15_SIZE, STOCK_V15_URL } from "./fm1pkg.js";
 import { Updater, pack7, unpack7, FM1_PORT, OUR_LOADER } from "./fm1ota.js";
-import { firmwareKind, oldProjectFormat, packageFor, packageForLoader, totalReads } from "./installer.js";
+import { firmwareKind, packageFor, packageForLoader, stockRoute, MIDI_MODE, totalReads } from "./installer.js";
 
 let failed = 0;
 const ok = (cond, what) => { console.log(`${what.padEnd(72)} ${cond ? "ok" : "FAIL"}`); if (!cond) failed++; };
@@ -25,13 +25,13 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 
 /* ------------------------------------------------------------- packages (fm1pkg.js) --- */
 {
-  const base = process.env.FM1_BASE_PACKAGE || join(HERE, "../build/base/jamesos-base-from-v15.fwsc");
-  if (existsSync(base)) {
-    const raw = new Uint8Array(readFileSync(base));
+  const stock3124 = process.env.FM1_STOCK_3124 || join(HERE, "../build/mboot/JamesOS-1.0b-build-3124-from-v15.fwsc");
+  if (existsSync(stock3124)) {
+    const raw = new Uint8Array(readFileSync(stock3124));
     const image = logicalImage(raw);
-    ok(productOf(raw) === "FM-1_9262108" && image.length === raw.length - 20 && image[47] === raw[48],
-      "fm1pkg.js: identity and logical image of the base package");
-  } else console.log("fm1pkg.js: no base package (run web/base_package.py): skipped");
+    ok(productOf(raw) === "FM-1_9673124" && image.length === raw.length - 20 && image[47] === raw[48],
+      "fm1pkg.js: identity and logical image of the 3124 from-V15 package");
+  } else console.log("fm1pkg.js: no 3124 package (run web/base_package.py --mboot build/mboot): skipped");
 }
 
 /* the official V15: the page's own copy, else M-VAVE's */
@@ -61,7 +61,7 @@ const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
 
 /* an FM-1 on WebMIDI: identity, then "device asks, host answers" reads of the image */
 class FakeFM1 {
-  constructor(image, { unplugAfter = Infinity, finalIdentity = "FM-1_9262150", name = "FM-1", identity = "FM-1_9262108", loader = "ota-FM-1_904" } = {}) {
+  constructor(image, { unplugAfter = Infinity, finalIdentity = "FM-1_9263600", name = "FM-1", identity = "FM-1_9263600", loader = "ota-FM-1_904" } = {}) {
     this.image = image; this.unplugAfter = unplugAfter; this.served = 0; this.bad = 0;
     this.finalIdentity = finalIdentity; this.loader = loader;
     this.access = { inputs: new Map(), outputs: new Map() };
@@ -119,7 +119,7 @@ class FakeFM1 {
 
 
 const image = Uint8Array.from({ length: 0x2000 }, (_, i) => (i * 7) & 0xFF);
-const APP = "FM-1_9262150", BASE = "FM-1_9262108", APP_LOADER = "ota-FM-1_904";
+const APP = "FM-1_9263600", APP_LOADER = "ota-FM-1_904";
 
 {
   const dev = new FakeFM1(image);
@@ -161,47 +161,63 @@ const APP = "FM-1_9262150", BASE = "FM-1_9262108", APP_LOADER = "ota-FM-1_904";
 }
 
 /* ------------------------------------------------------------- the route (installer.js) --- */
-ok(firmwareKind("FM-1_015") === "official" && firmwareKind("FM-1_9262108") === "jamesos" && firmwareKind(APP) === "jamesos" &&
+const LOADERS = { app: APP_LOADER, move: "ota-FM-1_015", v16: "ota-FM-1_016" };
+ok(firmwareKind("FM-1_015") === "official" && firmwareKind("FM-1_016") === "official-v16" && firmwareKind("FM-1_014") === "official-other" &&
+   firmwareKind(APP) === "jamesos" && firmwareKind("FM-1_9263600") === "jamesos" && firmwareKind("FM-1_9263599") === "jamesos-1.0b" &&
+   firmwareKind("FM-1_9262151") === "jamesos-1.0b" && firmwareKind("FM-1_9262150") === "jamesos-1.0a" && firmwareKind("FM-1_9262108") === "jamesos-1.0a" &&
+   firmwareKind("FM-1_9673539") === "jamesos" && firmwareKind("FM-1_9673536") === "jamesos" && firmwareKind("FM-1_9673124") === "jamesos-1.0b" &&
    firmwareKind("FM-1_927") === "felucca" && firmwareKind("FM-1_900") === "felucca" && firmwareKind("FM-2_015") === "other" &&
-   firmwareKind("FM-1_92621080") === "other" && firmwareKind("FM-1_016") === "official-other" &&
-   firmwareKind("FM-1_9673083") === "jamesos" && firmwareKind("FM-1_9263001") === "jamesos" && firmwareKind("FM-1_967308") === "other",
-   "installer.js: official, JamesOS (this fork, upstream 1.0a and 1.0b), SLOOP / Felucca and unknown identities");
-ok(oldProjectFormat("FM-1_9262108") && oldProjectFormat("FM-1_9262150") && !oldProjectFormat("FM-1_9262151") &&
-   !oldProjectFormat("FM-1_9673083") && !oldProjectFormat("FM-1_015"), "installer.js: 1.0a builds (old project format) are told apart");
-ok(packageFor("FM-1_015") === "base" && packageFor(BASE) === "app" && packageFor(APP) === "app" &&
-   packageFor("FM-1_927") === null && packageFor("FM-1_016") === null && packageFor("FM-1_1234") === null,
-  "installer.js: official gets the base, JamesOS the update, anything else nothing");
-ok(packageForLoader(APP_LOADER, APP_LOADER) === "app" && packageForLoader("OTA-FM-1_904", APP_LOADER) === "app" &&
-   packageForLoader("ota-FM-1_015", APP_LOADER) === "base" && packageForLoader("ota-FM-1_900", APP_LOADER) === null &&
-   packageForLoader("ota-FM-1_016", APP_LOADER) === null,
-  "installer.js: each loader is finished with its own package; SLOOP's loader is left alone");
-ok(OUR_LOADER({ text: APP_LOADER }) && !OUR_LOADER({ text: "ota-FM-1_015" }) && totalReads(1024) === 76 && totalReads(1025) === 77,
-  "installer.js: loader family and progress total");
+   firmwareKind("FM-1_92621080") === "other" && firmwareKind("FM-1_967308") === "other",
+   "installer.js: official, JamesOS 1.0 / 1.0b / 1.0a (this fork and upstream), SLOOP / Felucca and unknown identities");
+ok(packageFor(APP) === "app" && packageFor("FM-1_9673539") === "app" && packageFor("FM-1_9262151") === "move" &&
+   packageFor("FM-1_9673124") === "move" && packageFor("FM-1_015") === "move" && packageFor("FM-1_016") === "v16" &&
+   packageFor("FM-1_9262150") === null && packageFor("FM-1_927") === null && packageFor("FM-1_014") === null && packageFor("FM-1_1234") === null,
+  "installer.js: 1.0 gets the application, 1.0b and V15 m-bootloader with it, V16 its own package, the rest nothing");
+ok(packageForLoader(APP_LOADER, LOADERS) === "app" && packageForLoader("OTA-FM-1_904", LOADERS) === "app" &&
+   packageForLoader("ota-FM-1_015", LOADERS) === "move" && packageForLoader("ota-FM-1_016", LOADERS) === "v16" &&
+   packageForLoader("ota-FM-1_900", LOADERS) === "app" && packageForLoader("ota-FM-1_927", LOADERS) === null &&
+   packageForLoader("ota-FM-1_014", LOADERS) === null,
+  "installer.js: each loader is finished with the package it carries; MIDI mode gets the application; SLOOP's is left alone");
+ok(stockRoute(APP) === "midimode" && stockRoute("FM-1_9673539") === "midimode" && stockRoute("FM-1_9262151") === "install" &&
+   stockRoute("FM-1_927") === "install" && stockRoute("FM-1_016") === "install" && stockRoute("ota-FM-1_900") === "resume" &&
+   stockRoute("ota-FM-1_015") === "resume" && stockRoute("ota-FM-1_016") === "resume" && stockRoute("ota-FM-1_927") === "finish" &&
+   stockRoute(APP_LOADER) === "finish",
+  "installer.js: back to V15: JamesOS 1.0 through MIDI mode, the others with the firmware running");
+ok(MIDI_MODE("ota-FM-1_900") && !MIDI_MODE("ota-FM-1_904") && OUR_LOADER({ text: APP_LOADER }) && !OUR_LOADER({ text: "ota-FM-1_015" }) &&
+   totalReads(1024) === 76 && totalReads(1025) === 77,
+  "installer.js: MIDI mode, loader family and progress total");
 
-{ /* SLOOP -> official V15 -> JamesOS base -> this build, each pass chosen as the page chooses it */
+{ /* SLOOP -> official V15 -> this build with m-bootloader -> this build, each pass chosen as the page chooses it */
   const dev = new FakeFM1(image, { identity: "FM-1_927", loader: "ota-FM-1_900", finalIdentity: "FM-1_015" });
   const up = () => new Updater(dev.access);
   const found = async () => { const d = await up().find((id) => !/^ota-/i.test(id.model)); d.link.close(); return d.id.text; };
   const trail = [];
   trail.push(packageFor(await found()));                              /* SLOOP: no package, return to V15 */
   ok((await up().install(image, "FM-1_015")) === "FM-1_015", "route: SLOOP returns to the official V15");
-  dev.loader = "ota-FM-1_015"; dev.finalIdentity = BASE;
+  dev.loader = "ota-FM-1_015"; dev.finalIdentity = APP;
   trail.push(packageFor(await found()));
-  ok((await up().install(image, BASE)) === BASE, "route: the official V15 takes the JamesOS base");
-  dev.loader = APP_LOADER; dev.finalIdentity = APP;
+  ok((await up().install(image, APP, () => {}, { loader: LOADERS.move })) === APP, "route: the official V15 takes this build with m-bootloader");
+  dev.loader = APP_LOADER;
   trail.push(packageFor(await found()));
-  ok((await up().install(image, APP)) === APP && dev.bad === 0, "route: the base is updated to this build");
-  ok(eq(trail, [null, "base", "app"]), "route: the page offers nothing, then the base, then the update");
+  ok((await up().install(image, APP, () => {}, { loader: LOADERS.app })) === APP && dev.bad === 0, "route: an update on m-bootloader is the application");
+  ok(eq(trail, [null, "move", "app"]), "route: the page offers nothing, then the package with m-bootloader, then the application");
 
-  /* a base install cut off in the official loader is finished with the base, and checked when back */
-  const cut = new FakeFM1(image, { finalIdentity: BASE });
-  cut.boot("ota-FM-1_015", "FM-1 Update");
+  /* JamesOS 1.0 -> official V15: refused while it runs, written from MIDI mode, checked when back */
+  ok(stockRoute(await found()) === "midimode", "route: JamesOS 1.0 is sent to MIDI mode for the official V15");
+  dev.boot("ota-FM-1_900", "FM-1 Update");
+  dev.finalIdentity = "FM-1_015";
+  const st = [];
+  const r = await up().resume(image, (k) => st.push(k), { product: "FM-1_015" });
+  ok(r === true && dev.bad === 0 && st.at(-1) === "done", "route: MIDI mode takes the official V15 and the FM-1 comes back on it");
+
+  /* an install with m-bootloader cut off in M-VAVE's loader is finished with the same package */
+  const cut = new FakeFM1(image, { finalIdentity: APP });
+  cut.boot("ota-FM-1_016", "FM-1 Update");
   const ota = await new Updater(cut.access).find((id) => /^ota-/i.test(id.model));
   ota.link.close();
-  const which = packageForLoader(ota.id.text, APP_LOADER);
-  const st = [];
-  const r = await new Updater(cut.access).resume(image, (k) => st.push(k), { product: BASE });
-  ok(which === "base" && r === true && cut.bad === 0 && st.at(-1) === "done", "route: a cut base install resumes in the official loader");
+  const which = packageForLoader(ota.id.text, LOADERS);
+  const r2 = await new Updater(cut.access).resume(image, () => {}, { product: APP });
+  ok(which === "v16" && r2 === true && cut.bad === 0, "route: a cut V16 install resumes in M-VAVE's loader with the V16 package");
 }
 
 console.log(failed ? `${failed} FAILED` : "all passed");

@@ -26,11 +26,14 @@ jobs:
       - id: build
         uses: ./.github/actions/build-firmware
         with:
-          product: FM-1_9262149
+          product: FM-1_9269999   # test builds only; releases start at FM-1_9263600
       - uses: actions/upload-artifact@v4
         with:
           name: jamesos-firmware-test
-          path: ${{ steps.build.outputs.package }}
+          path: |
+            ${{ steps.build.outputs.package }}
+            ${{ steps.build.outputs.move }}
+            ${{ steps.build.outputs.v16 }}
           if-no-files-found: error
       - name: Show the audited shift-register listings
         if: failure()

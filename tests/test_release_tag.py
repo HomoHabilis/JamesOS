@@ -17,15 +17,15 @@ def fails(*args):
     return False
 
 
-assert pick("", A, {}) == ("v1.0b-midi-2150", A, True)
-assert pick("", B, {"v1.0a-midi-2150": A}) == ("v1.0b-midi-2151", B, True)
+assert pick("", A, {}) == ("v1.0-midi-3600", A, True)
+assert pick("", B, {"v1.0a-midi-2150": A, "v1.0b-midi-2151": A}) == ("v1.0-midi-3600", B, True)
+assert pick("", B, {"v1.0-midi-3600": A}) == ("v1.0-midi-3601", B, True)
 assert pick("", A, {"v1.0a-midi-2150": A}) == ("v1.0a-midi-2150", A, False)
-assert pick("", A, {"v1.0a-midi-2150": A, "v1.0a-midi-2153": A}) == ("v1.0a-midi-2153", A, False)
-assert pick("", B, {"v1.1-midi-2160": A, "v1.0a-midi-2150": A}) == ("v1.0b-midi-2161", B, True)
-assert pick("v1.0a-midi-2150", B, {"v1.0a-midi-2150": A}) == ("v1.0a-midi-2150", A, False)
-assert pick("v1.1-midi-2200", B, {"v1.0a-midi-2150": A}) == ("v1.1-midi-2200", B, True)
-assert fails("v1.1-midi-2150", B, {"v1.0a-midi-2150": A})
-assert fails("v1.0a-2108", B, {})
+assert pick("", A, {"v1.0-midi-3600": A, "v1.0-midi-3603": A}) == ("v1.0-midi-3603", A, False)
+assert pick("", B, {"v1.1-midi-3700": A, "v1.0b-midi-2151": A}) == ("v1.0-midi-3701", B, True)
+assert pick("v1.0b-midi-2151", B, {"v1.0b-midi-2151": A}) == ("v1.0b-midi-2151", A, False)
+assert pick("v1.1-midi-3800", B, {"v1.0-midi-3600": A}) == ("v1.1-midi-3800", B, True)
+assert fails("v1.1-midi-3600", B, {"v1.0-midi-3600": A})
 assert fails("1.0a-midi-2150", B, {})
 assert fails("v1.0a-midi-215", B, {})
 print("release tag selection passed")

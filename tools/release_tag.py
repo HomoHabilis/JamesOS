@@ -4,15 +4,19 @@
 
   tools/release_tag.py [--tag TAG] [--commit SHA]
 
-Tags look like v1.0b-midi-2151: the upstream JamesOS version this fork is
+Tags look like v1.0-midi-3600: the upstream JamesOS version this fork is
 based on (VERSION), then the build number, which is also the package identity
-(FM-1_926 + build, here FM-1_9262151). Upstream 1.0b uses FM-1_967 + its own
-build numbers, so the fork's identities never collide with upstream's.
+(FM-1_926 + build, here FM-1_9263600). Upstream uses FM-1_967 + its own build
+numbers, so the fork's identities never collide with upstream's.
+
+The 1.0-based builds start at 3600 (FIRST_BUILD): the installer page tells an
+FM-1 on m-bootloader (this fork from 3600) from one on the fork's 1.0a
+(up to 2150) or 1.0b (2151 to 3599) builds by the build number alone.
 
 - With --tag: an existing tag is released as it is (its own commit); a new one
   is created on --commit (default HEAD).
 - Without --tag: a release tag already on --commit is reused; otherwise VERSION
-  with the next build after the highest existing one (at least 2150).
+  with the next build after the highest existing one (at least FIRST_BUILD).
 
 Prints key=value lines for $GITHUB_OUTPUT: tag, version, build, product, commit, create.
 """
@@ -22,8 +26,8 @@ import subprocess
 import sys
 
 TAG = re.compile(r"v(?P<version>\d+\.\d+[a-z]?)-midi-(?P<build>\d{4})")
-FIRST_BUILD = 2150
-VERSION = "1.0b"                # upstream JamesOS release this source is based on
+FIRST_BUILD = 3600              # web/installer.js: FM-1_926 builds from here run on m-bootloader
+VERSION = "1.0"                 # upstream JamesOS release this source is based on
 
 
 def git(*args):
@@ -45,7 +49,7 @@ def pick(requested, commit, tags):
     """The release to make: (tag, commit, create)."""
     if requested:
         if not TAG.fullmatch(requested):
-            raise ValueError(f"tag {requested!r} does not look like v{VERSION}-midi-2150")
+            raise ValueError(f"tag {requested!r} does not look like v{VERSION}-midi-{FIRST_BUILD}")
         if requested in tags:
             return requested, tags[requested], False
         build = TAG.fullmatch(requested)["build"]

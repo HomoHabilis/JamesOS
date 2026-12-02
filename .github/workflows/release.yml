@@ -1,7 +1,7 @@
 name: Release
 
 # Run from Actions > Release > Run workflow. Leave the tag empty to reuse a release tag already on the
-# chosen commit, or to name the next build (v1.0b-midi-2151, then 2152, ...). An existing tag is
+# chosen commit, or to name the next build (v1.0-midi-3600, then 3601, ...). An existing tag is
 # released at its own commit; a new tag is created on the commit the workflow runs on. The tag is
 # only pushed once the tests and the firmware build have passed.
 #
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to release, e.g. v1.0b-midi-2151 (empty = reuse or name the next one)
+        description: Tag to release, e.g. v1.0-midi-3600 (empty = reuse or name the next one)
         required: false
         default: ""
       prerelease:
@@ -85,14 +85,17 @@ jobs:
       - name: Name the release files
         env:
           PACKAGE: ${{ steps.build.outputs.package }}
+          MOVE: ${{ steps.build.outputs.move }}
+          V16: ${{ steps.build.outputs.v16 }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           mkdir dist
           cp "$PACKAGE" "dist/JamesOS-${TAG#v}.fwsc"
+          cp "$MOVE" "dist/JamesOS-${TAG#v}-with-bootloader.fwsc"
+          cp "$V16" "dist/JamesOS-${TAG#v}-with-bootloader-from-v16.fwsc"
           cp "$(dirname "$PACKAGE")/build-settings.json" "dist/build-settings-${TAG#v}.json"
-          python3 web/base_package.py dist/JamesOS-1.0a-2108-base-from-v15.fwsc
           python3 web/base_package.py --v15 dist/FM-1_015-official-V15.fwsc
-          cp web/licenses/Apache-2.0.txt web/licenses/FM-1_015-NOTICE.txt dist/
+          cp web/licenses/Apache-2.0.txt web/licenses/FM-1_015-NOTICE.txt web/licenses/m-bootloader-MIT.txt dist/
           (cd dist && sha256sum * > SHA256SUMS)
           cat dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -125,8 +128,12 @@ jobs:
             echo
             echo "Install it from the browser installer: $PAGE"
             echo
-            echo "- \`JamesOS-${TAG#v}.fwsc\`: the application update for an FM-1 that already runs JamesOS."
-            echo "- \`JamesOS-1.0a-2108-base-from-v15.fwsc\`: upstream's build 2108 base, which the installer writes over the official V15 first."
+            echo "- \`JamesOS-${TAG#v}.fwsc\`: the application, for an FM-1 already on m-bootloader (JamesOS 1.0, or m-bootloader's MIDI mode)."
+            echo "- \`JamesOS-${TAG#v}-with-bootloader.fwsc\`: the same build with m-bootloader 3.0, for an FM-1 on JamesOS 1.0b or the official V15. The projects stay."
+            echo "- \`JamesOS-${TAG#v}-with-bootloader-from-v16.fwsc\`: the same, clearing the project area, for an FM-1 on the official V16 only. Never for an FM-1 that runs JamesOS."
+            echo "- \`FM-1_015-official-V15.fwsc\`: M-VAVE's official V15, to return to (from JamesOS 1.0: through m-bootloader's MIDI mode, see the installer page)."
+            echo
+            echo "An FM-1 on JamesOS 1.0a, SLOOP or another firmware returns to the official V15 first. m-bootloader 3.0: github.com/jvitkauskas/m-bootloader (MIT)."
             echo
             echo "Not tested on hardware unless noted below. Installing firmware can overwrite saved projects."
             echo
@@ -163,7 +170,8 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           python3 web/make_site.py "dist/JamesOS-${TAG#v}.fwsc" "${TAG#v}" site \
-            --base dist/JamesOS-1.0a-2108-base-from-v15.fwsc \
+            --move "dist/JamesOS-${TAG#v}-with-bootloader.fwsc" \
+            --v16 "dist/JamesOS-${TAG#v}-with-bootloader-from-v16.fwsc" \
             --v15 dist/FM-1_015-official-V15.fwsc \
             --source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
       - uses: actions/upload-pages-artifact@v3

@@ -93,23 +93,23 @@ GLOBAL with OCT DOWN opens TEMPO; GLOBAL then steps through TEMPO, MIDI 1, MIDI 
 
 These features pass the host tests (`python3 tests/run_midi_seq_out.py`, `python3 tests/run_global_shortcuts.py`). The 1.0-based build has not been tested on hardware yet.
 
-The web installer and the Release workflow below still describe the 1.0b-based fork. JamesOS 1.0 moves to m-bootloader 3.0, so they need rework before a 1.0-based release.
-
 ## Web installer
 
 The installer is at **[homohabilis.github.io/JamesOS](https://homohabilis.github.io/JamesOS/)**. `web/` holds its source, a browser installer after SLOOP's (Web MIDI: Chrome or Edge on a computer, Chrome on Android). The Release workflow publishes it with GitHub Pages (Settings → Pages → Source: GitHub Actions), so the page always installs the latest release. The page:
 
-- updates an FM-1 that runs JamesOS (this fork, upstream 1.0a or 1.0b) to this build, after a warning when it runs 1.0a, whose projects 1.0b lists as OLD FORMAT until they are converted with upstream's browser Editor;
-- installs the released build 2108 from-V15 package on an FM-1 that runs the official V15, then updates it in a second pass (upstream tested this 2108 to 1.0b upgrade);
-- returns an FM-1 to the official V15, which is how an FM-1 on SLOOP or on the official V16 gets here. The page and each release carry M-VAVE's `FM-1_015.fwsc` from [m-vave/fm1_open](https://github.com/m-vave/fm1_open/blob/main/sdk/firmware/FM-1_015.fwsc), unmodified, under Apache-2.0 (licence and notice in `web/licenses/`); m-vave.com now offers only V16. If the page cannot read its copy it falls back to M-VAVE's, then to a file the user selects.
+- updates an FM-1 that runs JamesOS 1.0 (this fork from build 3600, upstream from 3536), which runs from m-bootloader 3.0, with the application package, and does the same for an FM-1 in m-bootloader's MIDI mode;
+- installs this build together with m-bootloader 3.0 on an FM-1 that runs JamesOS 1.0b (this fork 2151 to 3599, upstream before 3536) or the official V15, after asking: the package upstream calls "with bootloader", made by `tools/build_mboot_move_package.py` from this build, upstream's published 1.0b build 3124 from-V15 package (it carries M-VAVE's update loader) and m-bootloader's `fm1-uboot.boot` (MIT, licence in `web/licenses/`), both fetched by `web/base_package.py --mboot` and accepted only with their SHA-256. The saved projects stay;
+- installs the "from V16" variant, which also clears the project area, on an FM-1 that runs the official V16 only;
+- sends an FM-1 on JamesOS 1.0a, SLOOP or another firmware back to the official V15 first, as upstream does;
+- returns an FM-1 to the official V15. JamesOS 1.0 refuses M-VAVE's updater, so from 1.0 the page asks for m-bootloader's MIDI mode (hold PLAY at power-on, choose MIDI MODE), which writes V15's application and keeps m-bootloader; M-VAVE's M-UPGRADE then puts the stock bootloader back with any official update (V16, or V15 with its force upgrade). From 1.0b, SLOOP or V16 it works with the firmware running. The page and each release carry M-VAVE's `FM-1_015.fwsc` from [m-vave/fm1_open](https://github.com/m-vave/fm1_open/blob/main/sdk/firmware/FM-1_015.fwsc), unmodified, under Apache-2.0 (licence and notice in `web/licenses/`); m-vave.com now offers only V16. If the page cannot read its copy it falls back to M-VAVE's, then to a file the user selects.
 
-`node web/test_web.mjs` runs its checks against a simulated FM-1 (after `python3 web/base_package.py build/base/jamesos-base-from-v15.fwsc` and `python3 web/base_package.py --v15 build/base/FM-1_015.fwsc` for the package checks). The page has not been used with hardware.
+`node web/test_web.mjs` runs its checks against a simulated FM-1 (after `python3 web/base_package.py --mboot build/mboot` and `python3 web/base_package.py --v15 build/base/FM-1_015.fwsc` for the package checks). The page has not been used with hardware. The packages with m-bootloader made by this pipeline from upstream's own build 3539 application package are byte-identical to upstream's published 3539 "with bootloader" and "from V16" packages.
 
 ## Releases
 
-Run **Actions → Release → Run workflow** on `main`. Leave the tag empty and the workflow reuses a release tag already on that commit, or names the next build: `v1.0b-midi-2151`, then `2152`, and so on. The build number is also the package identity (`FM-1_9262151`); upstream 1.0b uses `FM-1_967` with its own build numbers, so the two never collide. A tag typed in is released at its own commit when it exists, and created on the run's commit when it does not.
+Run **Actions → Release → Run workflow** on `main`. Leave the tag empty and the workflow reuses a release tag already on that commit, or names the next build: `v1.0-midi-3600`, then `3601`, and so on. The build number is also the package identity (`FM-1_9263600`); upstream uses `FM-1_967` with its own build numbers, so the two never collide. The 1.0-based builds start at 3600 so that the installer tells them from the fork's 1.0a (up to 2150) and 1.0b (2151) builds. A tag typed in is released at its own commit when it exists, and created on the run's commit when it does not.
 
-The workflow runs the host tests, builds and validates the firmware with that identity and upstream's FM-1 release flags (below), and only then pushes the tag and publishes the release with the package, upstream's 2108 base, M-VAVE's official V15 with its licence and notice, and their SHA-256 sums. For a run on the default branch it then publishes the installer page from the same files. Pushes to `main` and `claude/**` branches still run the tests and a test build (identity `FM-1_9262149`), but they no longer change the page.
+The workflow runs the host tests, builds and validates the firmware with that identity and upstream's FM-1 release flags (below), and only then pushes the tag and publishes the release with the application package, the two packages with m-bootloader, M-VAVE's official V15, the licences and notices, and their SHA-256 sums. For a run on the default branch it then publishes the installer page from the same files. Pushes to `main` and `claude/**` branches still run the tests and a test build (identity `FM-1_9269999`, with its packages with m-bootloader), but they no longer change the page.
 
 ### Existing projects
 

@@ -1,13 +1,19 @@
 name: Build the firmware package
-description: Fetch the JieLi toolchain and AC79 SDK, build the distribution package and validate it.
+description: Fetch the JieLi toolchain and AC79 SDK, build and validate the application package, and make the two packages with m-bootloader from it.
 inputs:
   product:
     description: Package identity, FM-1_ followed by digits
     required: true
 outputs:
   package:
-    description: Path of the built .fwsc package
+    description: Path of the built application package (.fwsc), for an FM-1 already on m-bootloader
     value: ${{ steps.build.outputs.package }}
+  move:
+    description: The same build with m-bootloader 3.0, for an FM-1 on JamesOS 1.0b or the official V15
+    value: ${{ steps.mboot.outputs.move }}
+  v16:
+    description: The same with the project store cleared, for an FM-1 on the official V16 only
+    value: ${{ steps.mboot.outputs.v16 }}
 runs:
   using: composite
   steps:
@@ -37,3 +43,21 @@ runs:
         test "$(echo "$package" | wc -l)" = 1
         python3 tools/validate_package.py "$package" --identity "$PRODUCT"
         echo "package=$package" >> "$GITHUB_OUTPUT"
+    - name: Make the packages with m-bootloader
+      id: mboot
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+        PACKAGE: ${{ steps.build.outputs.package }}
+      run: |
+        # upstream's published 3124 from-V15 package (M-VAVE's loader) and m-bootloader 3.0, by SHA-256
+        python3 web/base_package.py --mboot build/mboot
+        out="$(dirname "$PACKAGE")"
+        for kind in move v16; do
+          flag=""; name="with-bootloader"
+          if [ "$kind" = v16 ]; then flag="--clear-vm"; name="with-bootloader-from-v16"; fi
+          python3 -B tools/build_mboot_move_package.py $flag --app-package "$PACKAGE" --identity "$PRODUCT" \
+            --stock-package build/mboot/JamesOS-1.0b-build-3124-from-v15.fwsc --boot build/mboot/fm1-uboot.boot \
+            --output "$out/$name.fwsc"
+          echo "$kind=$out/$name.fwsc" >> "$GITHUB_OUTPUT"
+        done
