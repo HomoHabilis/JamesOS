@@ -45,3 +45,31 @@ jobs:
               awk -v f="$f" '$0 ~ "^"f":" {p=1} p {print} p && $0 ~ "\\.size[ \t]+"f {p=0}' "$s"
             done
           done
+
+  # TEMPORARY: upstream 1.0 build 3539 with the same JieLi build, to diff its audited listings against this branch's
+  upstream-baseline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upstream source
+        run: |
+          git clone --depth 1 --branch v1.0-build-3539 --recurse-submodules https://github.com/aarongrando/JamesOS.git upstream
+          cp -r .github/actions upstream/.github/
+      - name: Build
+        working-directory: upstream
+        continue-on-error: true
+        run: |
+          sh tools/get_toolchain.sh "$HOME/.jieli"
+          export JIELI_TOOLCHAIN="$HOME/.jieli/toolchain"
+          git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git "$HOME/sdk"
+          python3 -m pip install --user Pillow
+          python3 -B tools/build.py --pattern-device-candidate --app-opt Oz --product FM-1_9673539 --diagnostics distribution --sdk "$HOME/sdk"
+      - name: Listings
+        working-directory: upstream
+        run: |
+          for s in $(find build -name dinghy.s); do
+            echo "== $s"
+            for f in fm1__sr_bit fm1__sr_latch fm1_input_tick; do
+              awk -v f="$f" '$0 ~ "^"f":" {p=1} p {print} p && $0 ~ "\\.size[ \t]+"f {p=0}' "$s"
+            done
+          done
