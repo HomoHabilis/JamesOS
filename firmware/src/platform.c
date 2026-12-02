@@ -58,6 +58,12 @@ void br_engine_note_clock(uint32_t tick);
 #else
 static void br_engine_note_clock(uint32_t tick);
 #endif
+#include "midi_out_schedule.h"
+#ifdef BR_SPLIT_AUDIO
+extern fm1_midi_out_schedule_t br_midi_out_schedule;
+#else
+static fm1_midi_out_schedule_t br_midi_out_schedule;
+#endif
 void br_audio_source_job_timing_reset(void);
 #if defined(BR_SPLIT_AUDIO)
 void br_audio_late_drop_reset(void);
@@ -208,6 +214,10 @@ enum { ENC_HOME1 = 8, ENC_HOME2 = 9, ENC_HOME3 = 10, ENC_HOME4 = 11 };
 #endif
 #define KEY_LED(k) (14u + (k))
 #include "ui_timing_diag.h"                     /* diagnostic builds only (BR_UI_TIMING_DIAG); else nothing */
+
+/* USB AUDIO, saved with the project: 0 MASTER (the knob sets USB audio too), 1 FULL (USB audio as with
+ * the knob all the way up; the knob sets only the speaker and phones). */
+static volatile uint8_t fm1_usb_audio_full;
 
 #ifdef DINGHY_HOST
 #include "../../tests/host.c"                  /* on a computer: a fake FM-1 (tests/host.c) */
@@ -512,6 +522,7 @@ static int32_t fm1_battery_level(void) { return fm1_battery_bars(&fm1_battery, f
 #define JAMESOS_K_USB 1                         /* USB product string "JamesOS-K" (usb.c) */
 #endif
 #define FM1_MIDI_TIMESTAMP() fm1_ticks()
+#define FM1_MIDI_OUT_SCHEDULE (&br_midi_out_schedule)
 #if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
 #define FM1_MIDI_GENERATION() br_midi_clock_generation
 #endif
@@ -1264,17 +1275,32 @@ static void fm1_tail_detail_capture(uint32_t join, uint32_t ack)
 #if defined(FM1_DEVICE)
 extern volatile uint32_t br_fx_output_prescaled;
 #endif
+/* USB AUDIO = FULL while the computer records: the block goes to USB before the knob scales it. */
+static inline uint32_t fm1_usb_audio_full_now(void)
+{
+#if FELUCCA_UAC
+    return fm1_usb_audio_full && uac.feed;
+#else
+    return 0u;
+#endif
+}
 static void platform_audio_block_done(int32_t *out, uint32_t n)
 {
+    uint32_t scaled = 0u, tapped = 0u;
 #if defined(FM1_DEVICE)
-    if (br_fx_output_prescaled) br_fx_output_prescaled = 0u;   /* CPU1 applied the same gain */
-    else
+    if (br_fx_output_prescaled) { br_fx_output_prescaled = 0u; scaled = 1u; }   /* CPU1 applied the same gain */
 #endif
-    if (!BR_IDLE_OUT_ZERO())                          /* all-zero output (br_fx_finish_block): the gain changes nothing */
-        fm1_scale_q12_clip_block(out, 2u * n, &master_q12);
+    if (!scaled) {
 #if FELUCCA_UAC
-    uac_tap(out, n);
+        if (fm1_usb_audio_full_now()) { uac_tap(out, n); tapped = 1u; }
 #endif
+        if (!BR_IDLE_OUT_ZERO())                      /* all-zero output (br_fx_finish_block): the gain changes nothing */
+            fm1_scale_q12_clip_block(out, 2u * n, &master_q12);
+    }
+#if FELUCCA_UAC
+    if (!tapped) uac_tap(out, n);
+#endif
+    (void)tapped;
     ++audio_block_commits;
 }
 /* Audio load counters in crystal ticks, including nested USB/key IRQs. Kept in every build
@@ -1528,6 +1554,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         fm1_audio_cpu1_join_valid = 0u;
 #endif
         uac_render_start();
+        fm1_midi_out_block_start(&br_midi_out_schedule, render_start);
         br_engine_pipeline_source_deadline_set(
             render_start + BR_AUDIO_PIPELINE_SOURCE_BUDGET_TICKS);
         render_result = platform_audio_render_half(o, HALF_FRAMES);

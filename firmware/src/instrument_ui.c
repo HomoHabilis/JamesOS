@@ -460,7 +460,7 @@ static uint32_t br_screen_count(void)
 #if BR_ARR_UI
     case BR_PAGE_PS: return BR_ARR_UI && br_ps_state.mode == FM1_SONG_MODE_SONG ? 2u : 1u;   /* ARRANGE and its BLOCK screen; performance mode is set by knob 4 */
 #endif
-    case BR_PAGE_MIX: return 9u;   /* screen IDs; br_nav_ring() gives the two GLO groups */
+    case BR_PAGE_MIX: return 10u;  /* screen IDs; br_nav_ring() gives the two GLO groups */
     case BR_PAGE_SEQ: return 2u;
     case BR_PAGE_PATTERN: return 1u;
     case BR_PAGE_SCALE: return 1u; /* sounds/kit browser only */
@@ -471,7 +471,7 @@ static uint32_t br_screen_count(void)
 }
 /* The screens one page button steps through, in order, as page << 4 | screen; 0 when the
  * page's screens are simply 0..count-1. GLO: six sound screens on a tap, TEMPO and the
- * MIDI pages (screen IDs 2, 7, 8) behind a long press. Screen IDs stay as they were. */
+ * MIDI pages and USB AUDIO (screen IDs 2, 7, 8, 9) behind a long press. Screen IDs stay as they were. */
 #define BR_NAV(page, screen) (uint8_t)((page) << 4 | (screen))
 /* GLO's first screen. JamesOS-K (SMK-37): the mixer is not in GLO's ring (FADER BANK opens the
  * mixers there), so GLO starts on PAN. */
@@ -490,7 +490,8 @@ static uint32_t br_nav_ring(const uint8_t **ring)
     static const uint8_t home_deep[2] = {BR_NAV(BR_PAGE_HOME, 2), BR_NAV(BR_PAGE_HOME, 3)};
     static const uint8_t glo_sound[6] = {BR_NAV(BR_PAGE_MIX, 0), BR_NAV(BR_PAGE_MIX, 3), BR_NAV(BR_PAGE_MIX, 1),
                                          BR_NAV(BR_PAGE_MIX, 6), BR_NAV(BR_PAGE_MIX, 4), BR_NAV(BR_PAGE_MIX, 5)};
-    static const uint8_t glo_setup[3] = {BR_NAV(BR_PAGE_MIX, 2), BR_NAV(BR_PAGE_MIX, 7), BR_NAV(BR_PAGE_MIX, 8)};
+    static const uint8_t glo_setup[4] = {BR_NAV(BR_PAGE_MIX, 2), BR_NAV(BR_PAGE_MIX, 7), BR_NAV(BR_PAGE_MIX, 8),
+                                         BR_NAV(BR_PAGE_MIX, 9)};
     static const uint8_t edit[3] = {BR_NAV(BR_PAGE_ROUTE, 3), BR_NAV(BR_PAGE_ROUTE, 0), BR_NAV(BR_PAGE_ROUTE, 1)};
     uint32_t s = br_ui.screen[br_ui.page];
     if (br_ui.page == BR_PAGE_HOME) {
@@ -503,7 +504,7 @@ static uint32_t br_nav_ring(const uint8_t **ring)
 #endif
     }
     if (br_ui.page == BR_PAGE_MIX) {
-        if (s == 2u || s >= 7u) { *ring = glo_setup; return 3u; }
+        if (s == 2u || s >= 7u) { *ring = glo_setup; return 4u; }
 #if BR_PRODUCT_SMK37
         *ring = glo_sound + 1; return 5u;      /* PAN, FILTER, HEAT, COMPRESSOR, COMP TIME */
 #else
@@ -1223,7 +1224,16 @@ static br_control_t br_control(uint32_t k)
         }
         }
     } else if (br_ui.page == BR_PAGE_MIX) {
-        if (page >= 7u && page <= 8u) {
+        if (page == 9u) {
+            static const char *const usb_text[2] = {"MASTER", "FULL"};
+            if (!k) {
+                c.label = "USB AUDIO"; c.value = fm1_usb_audio_full ? 1 : 0; c.high = 1;
+                c.text = usb_text[c.value];
+            } else if (k == 1u) {
+                c.label = "CLOCK OUT"; c.value = br_midi_clock_out ? 1 : 0; c.high = 1;
+                c.text = c.value ? "SEND" : "OFF";
+            } else { c.label = ""; c.value = 0; c.high = 0; }
+        } else if (page >= 7u && page <= 8u) {
             static const char *const channel_labels[7] = {"T1 CH", "T2 CH", "T3 CH", "D1 CH", "D2 CH", "D3 CH", "D4 CH"};
             if (page == 7u && k == 3u) {
                 static const char *const zone[4] = {"OFF", "TRACK 1", "TRACK 2", "TRACK 3"};
@@ -1864,12 +1874,21 @@ static void br_control_turn(uint32_t k, int32_t turn)
         br_engine_clock_source_changed(fm1_ticks());
 #endif
         br_midi_clock_enabled = (uint8_t)v;
+        if (v) br_midi_clock_out = 0u;                 /* receive and send are never both on */
         br_ui.edit_key = key; br_ui.edit_time = fm1_ms; br_ui.redraw = 1u;
         return;
     }
-    if (br_ui.page == BR_PAGE_MIX && (page == 7u || page == 8u)) {
-        if (v == c.value) return;
-        if (page == 7u && k == 3u) br_mpe_set((uint32_t)v);
+    if (br_ui.page == BR_PAGE_MIX && page >= 7u && page <= 9u) {
+        if ((page == 9u && k > 1u) || v == c.value) return;
+        if (page == 9u && !k) fm1_usb_audio_full = (uint8_t)(v != 0);
+        else if (page == 9u) {
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK && defined(FM1_DEVICE)
+            if (v && br_midi_clock_enabled) br_engine_clock_source_changed(fm1_ticks());
+#endif
+            if (v) br_midi_clock_enabled = 0u;         /* receive and send are never both on */
+            br_midi_clock_out = (uint8_t)(v != 0);
+        }
+        else if (page == 7u && k == 3u) br_mpe_set((uint32_t)v);
         else br_midi_channel_set(page == 7u ? k : 3u + k, (uint8_t)v);
         br_ui.edit_key = key; br_ui.edit_time = fm1_ms; br_ui.redraw = 1u;
         return;
@@ -3447,6 +3466,13 @@ static uint32_t br_midi_output_destination(uint32_t part, uint32_t note)
     return part < BR_SYNTH_PARTS ? part : BR_SYNTH_PARTS + br_drum_lane(note);
 }
 
+/* A key's note to MIDI out on its destination's channel; velocity 0 is a note off. */
+static void br_midi_output_note(uint32_t part, uint32_t note, uint32_t velocity)
+{
+    uint32_t channel = br_midi_channels[br_midi_output_destination(part, note)];
+    if (channel) midi_send((velocity ? 0x90u : 0x80u) | (channel - 1u), note, velocity);
+}
+
 #if BR_PRODUCT_SMK37
 /* Let go of a chord's synth and MIDI notes (not the arpeggiator's). */
 static void br_chord_off(br_chord_voices_t *c, uint32_t p, uint32_t key)
@@ -3454,7 +3480,7 @@ static void br_chord_off(br_chord_voices_t *c, uint32_t p, uint32_t key)
     uint32_t i;
     if (c->flags & BR_CHORD_SYNTH_ALL) for (i = 0u; i < c->n; ++i) BR_POLY_NOTE_OFF(p, c->notes[i], key + 1u);
     else if (c->flags & BR_CHORD_SYNTH_ROOT) BR_POLY_NOTE_OFF(p, c->root, key + 1u);
-    if (c->flags & BR_CHORD_MIDI) for (i = 0u; i < c->n; ++i) midi_send(0x80u | p, c->notes[i], 0);
+    if (c->flags & BR_CHORD_MIDI) for (i = 0u; i < c->n; ++i) br_midi_output_note(p, c->notes[i], 0u);
     memset(c, 0, sizeof *c);
 }
 /* A key's sustained chord is let go (a new press on that key, or HOLD / the pedal ending). */
@@ -3514,7 +3540,7 @@ static void br_chord_start(br_chord_voices_t *c, uint32_t key, uint32_t p, uint3
 #endif
     { BR_POLY_NOTE_ON(p, c->root, c->vel, key + 1u); c->flags = BR_CHORD_SYNTH_ROOT; }
     if (br_midi_channels[br_midi_output_destination(p, note)]) {
-        for (i = 0u; i < c->n; ++i) midi_send(0x90u | p, c->notes[i], c->vel);
+        for (i = 0u; i < c->n; ++i) br_midi_output_note(p, c->notes[i], c->vel);
         c->flags |= BR_CHORD_MIDI;
     }
 }
@@ -3541,8 +3567,8 @@ static void br_chord_retarget(br_chord_voices_t *c, uint32_t key, uint32_t p, ui
         BR_POLY_NOTE_ON(p, root, c->vel, key + 1u);
     }
     if (c->flags & BR_CHORD_MIDI) {
-        for (i = 0u; i < nrem; ++i) midi_send(0x80u | p, rem[i], 0);
-        for (i = 0u; i < nadd; ++i) midi_send(0x90u | p, add[i], c->vel);
+        for (i = 0u; i < nrem; ++i) br_midi_output_note(p, rem[i], 0u);
+        for (i = 0u; i < nadd; ++i) br_midi_output_note(p, add[i], c->vel);
     }
     n.flags = c->flags;
     *c = n;
@@ -3560,7 +3586,7 @@ static void br_chord_to_single(uint32_t key, br_chord_voices_t *c, uint32_t p, u
         br_chord_off(c, p, key);
         BR_POLY_NOTE_ON(p, note, vel, key + 1u);
         br_midi_out_held[key] = br_midi_channels[br_midi_output_destination(p, note)] != 0u;
-        if (br_midi_out_held[key]) midi_send(0x90u | p, note, vel);
+        if (br_midi_out_held[key]) br_midi_output_note(p, note, vel);
     }
     br_record_key_generation[key] = 0u;
     br_ui.redraw = 1u;
@@ -3577,7 +3603,7 @@ static void br_single_to_chord(uint32_t key, uint32_t p, uint32_t note, uint32_t
         if (br_record_key_generation[key]) br_record_note_finish(p, note, br_record_key_generation[key]);
         br_record_key_generation[key] = 0u;
         BR_POLY_NOTE_OFF(p, note, key + 1u);
-        if (br_midi_out_held[key]) midi_send(0x80u | p, note, 0);
+        if (br_midi_out_held[key]) br_midi_output_note(p, note, 0u);
         br_midi_out_held[key] = 0u;
     }
     br_chord_start(c, key, p, note, arp, 0u);
@@ -3647,7 +3673,7 @@ static void br_midi_output_release_destination(uint32_t destination)
     /* a chord's MIDI notes: sent to this destination's track */
     if ((br_smk_free.flags & BR_CHORD_MIDI) && br_smk_free.n &&
         br_midi_output_destination(br_smk_free_part, br_smk_free.notes[0]) == destination) {
-        for (uint32_t i = 0u; i < br_smk_free.n; ++i) midi_send(0x80u | br_smk_free_part, br_smk_free.notes[i], 0);
+        for (uint32_t i = 0u; i < br_smk_free.n; ++i) br_midi_output_note(br_smk_free_part, br_smk_free.notes[i], 0u);
         br_smk_free.flags &= (uint8_t)~BR_CHORD_MIDI;
     }
     for (uint32_t k = 0u; k < BR_PLAY_KEYS; ++k) {
@@ -3655,7 +3681,7 @@ static void br_midi_output_release_destination(uint32_t destination)
         uint32_t part[2] = {br_ui.held_part[k], br_ui.sustain_part[k]};
         for (uint32_t j = 0u; j < 2u; ++j)
             if ((c[j]->flags & BR_CHORD_MIDI) && c[j]->n && br_midi_output_destination(part[j], c[j]->notes[0]) == destination) {
-                for (uint32_t i = 0u; i < c[j]->n; ++i) midi_send(0x80u | part[j], c[j]->notes[i], 0);
+                for (uint32_t i = 0u; i < c[j]->n; ++i) br_midi_output_note(part[j], c[j]->notes[i], 0u);
                 c[j]->flags &= (uint8_t)~BR_CHORD_MIDI;
             }
     }
@@ -3663,11 +3689,11 @@ static void br_midi_output_release_destination(uint32_t destination)
     for (uint32_t k = 0u; k < BR_PLAY_KEYS; ++k) {
         uint32_t note = br_ui.held_note[k], part = br_ui.held_part[k];
         if (br_midi_out_held[k] && note && br_midi_output_destination(part, note - 1u) == destination) {
-            midi_send(0x80u | part, note - 1u, 0); br_midi_out_held[k] = 0u;
+            br_midi_output_note(part, note - 1u, 0u); br_midi_out_held[k] = 0u;
         }
         note = br_ui.sustain_note[k]; part = br_ui.sustain_part[k];
         if (br_midi_out_sustain[k] && note && br_midi_output_destination(part, note - 1u) == destination) {
-            midi_send(0x80u | part, note - 1u, 0); br_midi_out_sustain[k] = 0u;
+            br_midi_output_note(part, note - 1u, 0u); br_midi_out_sustain[k] = 0u;
         }
     }
 }
@@ -3683,7 +3709,7 @@ static void br_hold_release_all(void)
 #endif
         if (br_ui.sustain_gen[k]) br_record_note_finish(p, note - 1u, br_ui.sustain_gen[k]);
         BR_POLY_NOTE_OFF(p, note - 1u, k + 1u);
-        if (br_midi_out_sustain[k]) midi_send(0x80u | p, note - 1u, 0);
+        if (br_midi_out_sustain[k]) br_midi_output_note(p, note - 1u, 0u);
         br_midi_out_sustain[k] = 0u;
         br_ui.sustain_note[k] = 0u; br_ui.sustain_gen[k] = 0u;
     }
@@ -3959,7 +3985,7 @@ static void br_play_key(uint32_t key, int held, uint32_t p, uint32_t note, uint3
 #endif
             { BR_POLY_NOTE_ON(p, chord_root, velocity, key + 1u); c->flags = BR_CHORD_SYNTH_ROOT; }   /* no polyphony: the root only */
             if (br_midi_channels[br_midi_output_destination(p, note)]) {
-                for (uint32_t i = 0u; i < n; ++i) midi_send(0x90u | p, notes[i], velocity);
+                for (uint32_t i = 0u; i < n; ++i) br_midi_output_note(p, notes[i], velocity);
                 c->flags |= BR_CHORD_MIDI;
             }
             br_record_key_generation[key] = 0u;
@@ -3980,7 +4006,7 @@ static void br_play_key(uint32_t key, int held, uint32_t p, uint32_t note, uint3
     br_ui.held_note[key] = note + 1u; br_ui.held_part[key] = p;
     BR_POLY_NOTE_ON(p, note, velocity, key + 1u);
     br_midi_out_held[key] = br_midi_channels[br_midi_output_destination(p, note)] != 0u;
-    if (br_midi_out_held[key]) midi_send(0x90u | p, note, velocity);
+    if (br_midi_out_held[key]) br_midi_output_note(p, note, velocity);
     br_record_key_generation[key] = br_record_note_begin(
         p, note, velocity, kit, kit ? br_drum_lane(note) : 0u, 0u);
     if (!held) br_key_up(key);
@@ -4106,7 +4132,7 @@ static void br_key_down(uint32_t key, int held)
     br_ui.held_note[key] = note + 1u; br_ui.held_part[key] = p;
     BR_POLY_NOTE_ON(p, note, 100, key + 1u);
     br_midi_out_held[key] = br_midi_channels[br_midi_output_destination(p, note)] != 0u;
-    if (br_midi_out_held[key]) midi_send(0x90u | p, note, 100);
+    if (br_midi_out_held[key]) br_midi_output_note(p, note, 100);
     if (key < 27u)
         br_record_key_generation[key] = br_record_note_begin(
             p, note, 100u, kit, kit ? br_drum_lane(note) : 0u, 0u);
@@ -4195,7 +4221,7 @@ static void br_key_up(uint32_t key)
                 uint32_t old = br_ui.sustain_note[key] - 1u, op = br_ui.sustain_part[key];
                 if (br_ui.sustain_gen[key]) br_record_note_finish(op, old, br_ui.sustain_gen[key]);
                 BR_POLY_NOTE_OFF(op, old, key + 1u);
-                if (br_midi_out_sustain[key]) midi_send(0x80u | op, old, 0);
+                if (br_midi_out_sustain[key]) br_midi_output_note(op, old, 0u);
                 br_midi_out_sustain[key] = 0u;
             }
             for (uint32_t i = 0u; i < BR_CHORD_SLOTS; ++i)
@@ -4221,7 +4247,7 @@ static void br_key_up(uint32_t key)
             uint32_t old = br_ui.sustain_note[key] - 1u, op = br_ui.sustain_part[key];
             if (br_ui.sustain_gen[key]) br_record_note_finish(op, old, br_ui.sustain_gen[key]);
             BR_POLY_NOTE_OFF(op, old, key + 1u);
-            if (br_midi_out_sustain[key]) midi_send(0x80u | op, old, 0);
+            if (br_midi_out_sustain[key]) br_midi_output_note(op, old, 0u);
         }
         br_ui.sustain_note[key] = note; br_ui.sustain_part[key] = p;
         br_midi_out_sustain[key] = br_midi_out_held[key]; br_midi_out_held[key] = 0u;
@@ -4241,7 +4267,7 @@ static void br_key_up(uint32_t key)
     if (key < 27u) br_record_key_generation[key] = 0u;
 #endif
     BR_POLY_NOTE_OFF(p, note - 1u, key + 1u);
-    if (br_midi_out_held[key]) midi_send(0x80u | p, note - 1u, 0);
+    if (br_midi_out_held[key]) br_midi_output_note(p, note - 1u, 0u);
     br_midi_out_held[key] = 0u;
     br_ui.held_note[key] = 0;
     br_ui.step_bank = br_ui.cursor / BR_BANK_STEPS;
@@ -4250,7 +4276,8 @@ static void br_key_up(uint32_t key)
 
 static void br_midi_channel_set(uint32_t destination, uint8_t channel)
 {
-    if (destination < 7u && channel == 0u && br_midi_channels[destination] != 0u)
+    /* Held keys are released on the channel they were sent on. */
+    if (destination < 7u && channel != br_midi_channels[destination] && br_midi_channels[destination] != 0u)
         br_midi_output_release_destination(destination);
     uint32_t affected = br_midi_route_set(&br_midi_routes, br_midi_channels, destination, channel);
     for (uint32_t p = 0u; p < BR_PARTS; ++p) if (affected & (1u << p)) {
@@ -5063,8 +5090,9 @@ static uint32_t br_control_widget(uint32_t k, const br_control_t *c)
     }
     if (br_ui.page == BR_PAGE_MIX && page == 3u) return BR_WIDGET_TRACK_PAN;
     if (br_ui.page == BR_PAGE_MIX && page == 4u && !k) return BR_WIDGET_COMP_SOURCE;
+    if (br_ui.page == BR_PAGE_MIX && page == 9u) return k > 1u ? BR_WIDGET_PATCH_OFF : BR_WIDGET_CHOICE;
     if (br_ui.page == BR_PAGE_MIX && (page == 7u || page == 8u))
-        return page == 7u && k == 3u ? BR_WIDGET_PATCH_OFF : BR_WIDGET_MIDI_CHANNEL;
+        return page == 7u && k == 3u ? BR_WIDGET_CHOICE : BR_WIDGET_MIDI_CHANNEL;
     if (br_widget_is(c->label, "BPM") || br_widget_is(c->label, "MIDI BPM")) return BR_WIDGET_BPM;
     if (br_sound_mod_page()) return BR_WIDGET_MOD_ATTEN;
     if (br_widget_is(c->label, "OSC MIX")) return BR_WIDGET_MIX;
@@ -5866,9 +5894,9 @@ static const char *br_header_title(void)
     case BR_PAGE_MIX: {
         static const char *const titles[]={"MIXER","GLOBAL / FILTER","TEMPO","GLOBAL / PAN","COMPRESSOR","COMP TIME","GLOBAL / HEAT"};
 #if !BR_CAP_DIN_MIDI
-        return screen<7u?titles[screen]:screen==7u?"USB MIDI 1":screen==8u?"USB MIDI 2":"";
+        return screen<7u?titles[screen]:screen==7u?"USB MIDI 1":screen==8u?"USB MIDI 2":screen==9u?"USB OUT":"";
 #else
-        return screen<7u?titles[screen]:screen==7u?"MIDI 1":screen==8u?"MIDI 2":"";
+        return screen<7u?titles[screen]:screen==7u?"MIDI 1":screen==8u?"MIDI 2":screen==9u?"USB OUT":"";
 #endif
     }
     case BR_PAGE_SEQ: return "SEQUENCER";

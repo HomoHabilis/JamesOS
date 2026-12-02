@@ -8,6 +8,10 @@ JamesOS is independent, open-source firmware for the **M-VAVE FM-1**. It turns t
 
 A [Gjelly](https://gjelly.com/JamesOS) project by Aaron Grando, a.k.a. James Os.
 
+> **This fork** adds MIDI notes and clock out and a USB AUDIO setting for driving other gear; see [This fork](#this-fork-midi-output-and-usb-audio).
+>
+> **Install it from your browser:** [homohabilis.github.io/JamesOS](https://homohabilis.github.io/JamesOS/) (Chrome or Edge on a computer, Chrome on Android). Releases: [GitHub releases](https://github.com/HomoHabilis/JamesOS/releases).
+
 **[Install or update](https://gjelly.com/JamesOS/install)** · **[FM-1 manual](https://gjelly.com/JamesOS/manual)** · **[SMK-37 Pro manual](https://gjelly.com/JamesOS/manual-k)** · **[What's new](https://gjelly.com/JamesOS/whats-new)** · **[Command line](https://github.com/aarongrando/jamesos-cli)**
 
 ## Current release
@@ -76,6 +80,36 @@ See the [release notes](docs/RELEASE-1.0.md) for details.
 4. Keep it switched on and connected until the installer reports that it is done.
 
 1.0 installs over JamesOS 1.0b and over M-VAVE's original firmware. A first install also replaces the bootloader with m-bootloader 3.0, and the installer asks you to confirm first; after that it cannot put 1.0b back. Changing firmware can overwrite saved data, and an interrupted update can leave the instrument unresponsive.
+
+## This fork: MIDI output and USB audio
+
+HomoHabilis/JamesOS is JamesOS with SLOOP-style features for driving other gear (a MiniFreak and a P-6 here) from the FM-1. Upstream releases are brought in as they come, so the rest of this page is upstream's.
+
+- **Notes out.** The sequencer's and the arp's notes go out over USB MIDI on each track's channel (`T1 CH`…`T3 CH` on MIDI 1), and the drum lanes' hits on theirs (`D1 CH`…`D4 CH` on MIDI 2). A chord step sends all its notes. The keys go out on the same channels; upstream sends them on a fixed channel per track. `OFF` sends nothing for that track or lane. Notes received over MIDI are not sent back.
+- **USB OUT** (the setup page after MIDI 2), knob 1 **USB AUDIO**: `MASTER` or `FULL`. With `MASTER` the MASTER knob sets the speaker, the phones and the audio sent to the computer over USB. With `FULL` the computer gets the mix as with MASTER all the way up, and the knob sets only the speaker and the phones.
+- **USB OUT**, knob 2 **CLOCK OUT**: `OFF` or `SEND`. With `SEND` the FM-1 is the clock master: 24 pulses a beat at its tempo, also while stopped, with START as the sequencer starts and STOP as it stops. Upstream's `CLOCK SOURCE` on TEMPO follows an external clock instead; turning one on turns the other off.
+
+GLOBAL with OCT DOWN opens TEMPO; GLOBAL then steps through TEMPO, MIDI 1, MIDI 2 and USB OUT. Both settings are saved with the project in the KIT byte `play_a`, which upstream's FM-1 writes as zero and ignores (the SMK-37 keeps its play settings there). It is the byte earlier fork builds used, so their projects keep the settings, and upstream loads fork projects with CLOCK OUT off and USB AUDIO at MASTER.
+
+These features pass the host tests (`python3 tests/run_midi_seq_out.py`, `python3 tests/run_global_shortcuts.py`). The 1.0-based build has not been tested on hardware yet.
+
+The web installer and the Release workflow below still describe the 1.0b-based fork. JamesOS 1.0 moves to m-bootloader 3.0, so they need rework before a 1.0-based release.
+
+## Web installer
+
+The installer is at **[homohabilis.github.io/JamesOS](https://homohabilis.github.io/JamesOS/)**. `web/` holds its source, a browser installer after SLOOP's (Web MIDI: Chrome or Edge on a computer, Chrome on Android). The Release workflow publishes it with GitHub Pages (Settings → Pages → Source: GitHub Actions), so the page always installs the latest release. The page:
+
+- updates an FM-1 that runs JamesOS (this fork, upstream 1.0a or 1.0b) to this build, after a warning when it runs 1.0a, whose projects 1.0b lists as OLD FORMAT until they are converted with upstream's browser Editor;
+- installs the released build 2108 from-V15 package on an FM-1 that runs the official V15, then updates it in a second pass (upstream tested this 2108 to 1.0b upgrade);
+- returns an FM-1 to the official V15, which is how an FM-1 on SLOOP or on the official V16 gets here. The page and each release carry M-VAVE's `FM-1_015.fwsc` from [m-vave/fm1_open](https://github.com/m-vave/fm1_open/blob/main/sdk/firmware/FM-1_015.fwsc), unmodified, under Apache-2.0 (licence and notice in `web/licenses/`); m-vave.com now offers only V16. If the page cannot read its copy it falls back to M-VAVE's, then to a file the user selects.
+
+`node web/test_web.mjs` runs its checks against a simulated FM-1 (after `python3 web/base_package.py build/base/jamesos-base-from-v15.fwsc` and `python3 web/base_package.py --v15 build/base/FM-1_015.fwsc` for the package checks). The page has not been used with hardware.
+
+## Releases
+
+Run **Actions → Release → Run workflow** on `main`. Leave the tag empty and the workflow reuses a release tag already on that commit, or names the next build: `v1.0b-midi-2151`, then `2152`, and so on. The build number is also the package identity (`FM-1_9262151`); upstream 1.0b uses `FM-1_967` with its own build numbers, so the two never collide. A tag typed in is released at its own commit when it exists, and created on the run's commit when it does not.
+
+The workflow runs the host tests, builds and validates the firmware with that identity and upstream's FM-1 release flags (below), and only then pushes the tag and publishes the release with the package, upstream's 2108 base, M-VAVE's official V15 with its licence and notice, and their SHA-256 sums. For a run on the default branch it then publishes the installer page from the same files. Pushes to `main` and `claude/**` branches still run the tests and a test build (identity `FM-1_9262149`), but they no longer change the page.
 
 ### Existing projects
 

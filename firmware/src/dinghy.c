@@ -1325,7 +1325,7 @@ static uint32_t app_audio(int32_t *out, uint32_t n)
         br_tail_stamp[BR_TAIL_FX_START] = start;
 #endif
         br_fx_output_gain_q12 = master_q12;
-        br_fx_output_scale_request = 1u;
+        br_fx_output_scale_request = !fm1_usb_audio_full_now();   /* FULL: CPU0 taps USB before the gain */
         br_fx_output_prescaled = 0u;
 #endif
 #if !BR_AUDIO_FUSION_ONLY_BUILD
@@ -1926,7 +1926,7 @@ static void br_app_tick_inner(void)
         br_ui.midi_oct_pending = 0u; br_ui.fx_snap_pending = br_ui.fx_snap_used = 0u;
         br_ui.glo_pending = br_ui.glo_used = br_ui.glo_snap = 0u;
         uint32_t returning = br_ui.page == BR_PAGE_MIX &&
-            (br_ui.screen[BR_PAGE_MIX] == 2u || br_ui.screen[BR_PAGE_MIX] == 7u || br_ui.screen[BR_PAGE_MIX] == 8u);
+            (br_ui.screen[BR_PAGE_MIX] == 2u || br_ui.screen[BR_PAGE_MIX] >= 7u);
         BR_FOREGROUND_MUTATE(br_ui.page = BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX] = returning ? BR_GLO_FIRST : 2u;
                              br_ui.edit_key = 0xffffffffu; br_ui.redraw = 1u);
     } else if (!save_active && !locked_at_start && !br_fx_snap_page() &&

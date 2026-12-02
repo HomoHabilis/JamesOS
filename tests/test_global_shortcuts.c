@@ -65,9 +65,10 @@ int main(void)
     up(BTN_GLO); up(BTN_OCT_DOWN);
     down(BTN_GLO); up(BTN_GLO); assert(br_ui.screen[BR_PAGE_MIX]==7u);
     down(BTN_GLO); up(BTN_GLO); assert(br_ui.screen[BR_PAGE_MIX]==8u);
+    down(BTN_GLO); up(BTN_GLO); assert(br_ui.screen[BR_PAGE_MIX]==9u);   /* USB AUDIO (this fork) */
     down(BTN_GLO); up(BTN_GLO); assert(br_ui.screen[BR_PAGE_MIX]==2u);
-    for (uint32_t screen=2u; screen<=8u; ++screen) {
-        if (screen != 2u && screen != 7u && screen != 8u) continue;
+    for (uint32_t screen=2u; screen<=9u; ++screen) {
+        if (screen != 2u && screen < 7u) continue;
         for (uint32_t order=0u; order<2u; ++order) {
             br_ui.page=BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX]=screen;
             br_ui.message[0]=0; br_ui.message_until=0;

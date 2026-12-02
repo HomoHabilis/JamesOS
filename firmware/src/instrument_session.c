@@ -11,6 +11,11 @@ _Static_assert(sizeof(br_session_t) <= 4084u, "session fits settings sector");
 
 extern volatile uint8_t br_midi_channels[7];
 extern volatile uint8_t br_midi_clock_enabled;
+extern volatile uint8_t br_midi_clock_out;
+/* This fork's FM-1 settings are in the KIT byte play_a, which upstream's FM-1 writes 0 and ignores (the
+ * SMK-37 keeps its play settings there). It is the byte the fork used as spare_kit[6] before v21, so
+ * older fork projects keep their settings. Bit 0 MIDI CLOCK = SEND, bit 1 USB AUDIO = FULL. */
+#define BR_FORK_SETTINGS (!BR_PRODUCT_SMK37)
 static void br_monitor_set(uint32_t on);
 static uint32_t br_restore_preset(uint32_t part, uint32_t preset);
 static uint32_t br_monitor_on(void);
@@ -462,6 +467,10 @@ static int br_capture(br_session_t *s)
         s->b[at] = (uint8_t)(amount > 100u ? 100u : amount);
         s->b[at + 1u] = (uint8_t)((mode > 2u ? 2u : mode) | ((amp ? 1u : 0u) << 2u) | ((gate > 31u ? 31u : gate) << 3u));
     }
+#if BR_FORK_SETTINGS
+    s->b[br_v17_wire_at(BR_V17_ROW(K, play_a), 0u, 0u)] =
+        (uint8_t)((br_midi_clock_out && !br_midi_clock_enabled ? 1u : 0u) | (fm1_usb_audio_full ? 2u : 0u));
+#endif
     o = br_v17_section_header(o, BR_V17_SEC_PATTERN, BR_V17_PATTERN_BYTES);
     br_v17_capture_pattern(o);
     br_v17_pattern_bytes_fix(o);
@@ -611,6 +620,14 @@ static int br_restore_bytes(const uint8_t *in, uint32_t len)
         (void)ps;
 #endif
     }
+#if BR_FORK_SETTINGS
+    {
+        uint32_t size, at = br_v17_row_at(3u, BR_V17_ROW(K, play_a), &size);
+        uint32_t fork = f.p[BR_V17_SEC_KIT] && at < f.len[BR_V17_SEC_KIT] ? f.p[BR_V17_SEC_KIT][at] : 0u;
+        br_midi_clock_out = (uint8_t)((fork & 1u) && !br_midi_clock_enabled);
+        fm1_usb_audio_full = (uint8_t)((fork >> 1) & 1u);
+    }
+#endif
     for (p = 0u; p < BR_PARTS; ++p) {
         for (i = 0u; i < 2u; ++i) {
             volatile br_route_config_t *patch = &br_part[p].mod.route[BR_ROUTES + i];
