@@ -1,4 +1,3 @@
-/* Host-only concrete staging callbacks for the fixed bridge. */
 #ifndef FM1_PATTERN_FIXED_STAGE_H
 #define FM1_PATTERN_FIXED_STAGE_H
 #include "pattern_fixed_bridge.h"

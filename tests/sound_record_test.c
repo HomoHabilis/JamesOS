@@ -32,7 +32,7 @@ int main(void) {
     assert(dest.sound.level==110 && dest.sound.pan==60 && dest.sound.mute==1);
     assert(dest.step[0]==0x1234 && dest.lane_level[0]==77 && dest.revision==4);
     before=dest; assert(sound_record_apply(&dest,BR_DRUM_PART,&b)==-1); assert(!memcmp(&before,&dest,sizeof dest));
-    src.sound.preset=BR_KIT_BRAIDS; src.sound.drum_voice_mask=0x98; src.sound.drum_snap=117;
+    src.sound.preset=BR_KIT_PLAITS; src.sound.drum_voice_mask=0x98; src.sound.drum_snap=117;
     sound_record_capture(&a,&src); assert(!sound_record_encode(record,&a));
     assert(!sound_record_decode(&b,record,sizeof record)); assert(!sound_record_apply(&dest,BR_DRUM_PART,&b));
     assert(dest.sound.drum_voice_mask==0x98 && dest.sound.drum_snap==117);

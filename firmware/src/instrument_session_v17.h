@@ -1,29 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#ifndef BR_MODEL_MOD_EXPERIMENT
-#define BR_MODEL_MOD_EXPERIMENT 0
+#ifndef BR_MODEL_MOD
+#define BR_MODEL_MOD 0
 #endif
-/* Session formats v17/v18: one field table drives encode, decode, defaults,
- * validation and the byte map in docs/SESSION-V18.md.
- *
- * The firmware (instrument_session.c) includes it with BR_V17_NAMES=0 and
- * BR_V17_RUNTIME=1: it uses the tables and binds each row to its runtime home;
- * the struct-based codec below (br_session_v17_t, br_v17_encode/decode) is
- * compiled only for host tools and tests (tools/session_v16_to_v17.c,
- * tests/test_session_v17.c).
- *
- * Wire format, little-endian:
- *   header (12 B): magic "JSES", version u16 = 18 (17 also accepted), header_len u8 = 12,
- *                  section_count u8 = 5, total_len u16, flags u16 = 0
- *   sections:      {id u8, section_version u8, len u16} + len payload bytes
- * Readers reject only structural errors (magic, version, header/total/section
- * lengths, a duplicated known section, a TRACKS length not divisible by 4).
- * Unknown sections, bytes after the last section and the tail of a section
- * longer than this table are skipped. Fields a shorter section does not hold
- * take their defaults. Out-of-range field values are clamped and counted.
- * There is no checksum: the project store header (ps CRC) and the FMP1
- * envelope CRC already cover the bytes. Spare bytes are written 0 and ignored
- * on read. Every field has its own bytes: nothing is bit-packed or aliased
- * except the pattern section's documented length/micro u16 and step words. */
 #ifndef BR_INSTRUMENT_SESSION_V17_H
 #define BR_INSTRUMENT_SESSION_V17_H
 #include <stddef.h>
@@ -38,7 +16,9 @@
 #define BR_V17_LEGACY_VERSION 17u
 #define BR_V18_VERSION 18u
 #define BR_V19_VERSION 19u
-#define BR_V17_VERSION 20u
+#define BR_V20_VERSION 20u
+#define BR_V21_VERSION 21u
+#define BR_V17_VERSION 22u /* current; 22 to 17 are read */
 
 /* Inverted old multipliers have no representation in the new 0..200% law. */
 static inline uint32_t br_v19_from_old_mod(uint32_t old)
@@ -71,11 +51,11 @@ static inline uint32_t br_v19_from_old_mod(uint32_t old)
     X(REVERB_TYPE, 0, 2) /* ROOM, HALL, SPACE (UI ordinal) */ \
     X(PRESET, 48, 76) /* synth 52..75, kit 48..50 and 76; role checked by the device */ \
     X(TUNE, -24, 24) \
-    X(TARGET, 0, 26 + BR_MODEL_MOD_EXPERIMENT) \
+    X(TARGET, 0, 26 + BR_MODEL_MOD) \
     X(GLOBAL_TARGET, 0, 75) \
     X(WAVE, 0, 4) \
     X(LFO_DIV, 0, 15) /* sync division index; list defined by the LFO-sync work */ \
-    X(SOURCE, 0, 17) \
+    X(SOURCE, 0, 19) \
     X(ENGINE4, 0, 3) /* drive mode, delay engine, mod engine */ \
     X(SEQ_LEN, 1, 64) \
     X(SPEED, 0, 2) \
@@ -93,7 +73,11 @@ static inline uint32_t br_v19_from_old_mod(uint32_t old)
     X(DELAY_SHORT, 0, 2) \
     X(VOICE_MODE, 0, 2) /* 0: legacy global, 1: mono, 2: poly */ \
     X(LEVEL32, 0, 31) \
-    X(MANUAL5, 0, 63) /* reverb_manual: bits 0-4 manual controls; bit 5 sync pre-delay */
+    X(MANUAL5, 0, 63) /* reverb_manual: bits 0-4 manual controls; bit 5 sync pre-delay */ \
+    X(BYTE, 0, 255) /* v21 play_a / play_b: packed by smk37_play_save.h; appended so no earlier range id moves */ \
+    X(CHORD_STYLE, 0, 2) /* v22: SIMPLE, ADVANCED, FREE */ \
+    X(CHORD_SECRETS, 0, 2) /* v22: OFF, SIMPLE, ALL */ \
+    X(LFO_SYNC, 0, 16) /* v22 global_lfo_sync: 0 free, 1..16 the sync division + 1 */
 
 /* ---- Field rows, in wire order. S(name, range, default) is one field;
  * A(name, count, range, default) is `count` consecutive fields. Offsets are
@@ -152,8 +136,7 @@ static inline uint32_t br_v19_from_old_mod(uint32_t old)
     A(global_route_enabled, 2, BOOL, 0)
 
 /* One track block; the TRACKS section holds four, track t at stride*t. The
- * defaults are the synth-track power-on values; BR_V17_KIT_DEFAULTS lists the
- * fields whose kit-track (t = 3) default differs. Arp fields are unused on the
+ * defaults are the synth-track power-on values. Arp fields are unused on the
  * kit track. seq_def_* is the SEQ page default step (lane 0; kit lanes 1-3
  * live in the KIT section). */
 #define BR_V17_TRACK_ROWS(S, A) \
@@ -249,10 +232,10 @@ static inline uint32_t br_v19_from_old_mod(uint32_t old)
     A(lane_mute, 4, BOOL, 0) \
     S(kit_gate, GATE, 128) \
     S(drum_snap, U7, 64) \
-    S(punch_loop_len, CHOICE4, 2) \
-    S(punch_echo_time, CHOICE4, 2) \
-    S(punch_filter_shape, CHOICE4, 0) \
-    S(punch_trem_rate, CHOICE4, 2) \
+    S(chord_style, CHORD_STYLE, 0) /* v22; before v22 these four bytes were the punch modes (dead, ignored on read) */ \
+    S(chord_ext_add, BOOL, 0) \
+    S(chord_secrets, CHORD_SECRETS, 0) \
+    S(global_lfo_sync, LFO_SYNC, 0) /* v22: the GLOBAL LFO's tempo sync; a v22 record written before it existed holds 0 (free) */ \
     S(punch_echo_feedback, LEVEL32, 12) \
     S(punch_filter_amount, LEVEL32, 20) \
     S(punch_trem_depth, LEVEL32, 24) \
@@ -260,7 +243,9 @@ static inline uint32_t br_v19_from_old_mod(uint32_t old)
     A(def_length_l123, 3, STEP_LEN, 0) \
     A(def_velocity_l123, 3, U7, 100) \
     A(def_condition_l123, 3, COND, 0) \
-    A(spare_kit, 8, SPARE, 0)
+    A(spare_kit, 6, SPARE, 0) /* v19/v20: bytes 0..5 hold per-synth-track portamento/glide/amp/gate, read ad hoc */ \
+    S(play_a, BYTE, 0) /* v21: SMK-37 play settings, see smk37_play_save.h; FM-1 writes 0, ignores on read */ \
+    S(play_b, BYTE, 0)
 
 /* ---- PATTERN section: the live pattern as bytes, same information as v16
  * minus the MIDI bits it used to hide in kit_retrig. X(name, bytes, elem,
@@ -398,7 +383,7 @@ static const br_v17_section_t br_v17_sections[BR_V17_FIELD_SECTIONS] = {
 };
 #define BR_V17_TSLOT(m) ((uint8_t)(offsetof(br_v17_track_t, m) / sizeof(int16_t)))
 static const br_v17_override_t br_v17_kit_defaults[] = {
-    { BR_V17_TSLOT(preset), 48 },          /* BRAIDS KIT */
+    { BR_V17_TSLOT(preset), 48 },          /* the retired Braids kit: the format's default stays, so the Plaits kit (76) is always written */
     { BR_V17_TSLOT(osc_mix), 64 },
     { BR_V17_TSLOT(amp_release), 64 },
     { BR_V17_TSLOT(seq_def_length), 0 },
@@ -583,7 +568,7 @@ static uint32_t br_v17_encode(const br_session_v17_t *s, uint8_t *out, uint32_t 
 }
 
 /* Decode one field-section payload of `len` bytes. */
-static void br_v17_decode_fields(br_session_v17_t *s, uint32_t sec, const uint8_t *p, uint32_t len, uint32_t *clamps, uint32_t packed_patches)
+static void br_v17_decode_fields(br_session_v17_t *s, uint32_t sec, const uint8_t *p, uint32_t len, uint32_t *clamps, uint32_t packed_patches, uint32_t chord_saved)
 {
     const br_v17_section_t *d = &br_v17_sections[sec];
     uint32_t rep, i, k, stride = len / d->repeat;
@@ -599,6 +584,8 @@ static void br_v17_decode_fields(br_session_v17_t *s, uint32_t sec, const uint8_
                 int32_t x;
                 if (at + n > stride) { at = stride; break; } /* the rest keep their defaults */
                 if (row->range == BR_V17_R_SPARE) continue;
+                /* before v22 these bytes were the dead punch modes: the settings keep their defaults, nothing clamps */
+                if (!chord_saved && sec == 3u && (i == BR_V17_KROW_chord_style || i == BR_V17_KROW_chord_ext_add || i == BR_V17_KROW_chord_secrets || i == BR_V17_KROW_global_lfo_sync)) continue;
                 x = (int32_t)br_v17_rd(q + at, n);
                 if (packed_patches && sec == 2u && i == BR_V17_TROW_route_enabled) x &= 1;
                 if (r->min < 0) x = n == 2u ? (int32_t)(int16_t)(uint16_t)x : (int32_t)(int8_t)(uint8_t)x;
@@ -618,7 +605,7 @@ static int br_v17_decode(const uint8_t *in, uint32_t len, br_session_v17_t *out,
     br_v17_defaults(out);
     if (!in || len < BR_V17_HEADER_LEN) return BR_V17_ERR_SHORT;
     if ((br_v17_rd(in, 2u) | br_v17_rd(in + 2, 2u) << 16) != BR_V17_MAGIC) return BR_V17_ERR_MAGIC;
-    if (br_v17_rd(in + 4, 2u) != BR_V17_VERSION && br_v17_rd(in + 4, 2u) != BR_V19_VERSION && br_v17_rd(in + 4, 2u) != BR_V18_VERSION && br_v17_rd(in + 4, 2u) != BR_V17_LEGACY_VERSION) return BR_V17_ERR_VERSION;
+    if (br_v17_rd(in + 4, 2u) != BR_V17_VERSION && br_v17_rd(in + 4, 2u) != BR_V21_VERSION && br_v17_rd(in + 4, 2u) != BR_V20_VERSION && br_v17_rd(in + 4, 2u) != BR_V19_VERSION && br_v17_rd(in + 4, 2u) != BR_V18_VERSION && br_v17_rd(in + 4, 2u) != BR_V17_LEGACY_VERSION) return BR_V17_ERR_VERSION;
     if (br_v17_rd(in + 4, 2u) < BR_V19_VERSION)
         for (i = 0u; i < BR_V17_TRACKS; ++i)
             out->track[i].timbre_mod = out->track[i].pitch_mod = out->track[i].morph_mod = 127;
@@ -644,7 +631,7 @@ static int br_v17_decode(const uint8_t *in, uint32_t len, br_session_v17_t *out,
         }
         for (sec = 0u; br_v17_sections[sec].id != id; ++sec) {}
         if (slen % br_v17_sections[sec].repeat) return BR_V17_ERR_TRACKS;
-        br_v17_decode_fields(out, sec, p, slen, clamps, br_v17_rd(in + 4, 2u) >= BR_V18_VERSION);
+        br_v17_decode_fields(out, sec, p, slen, clamps, br_v17_rd(in + 4, 2u) >= BR_V18_VERSION, br_v17_rd(in + 4, 2u) >= BR_V17_VERSION);
         if (sec == 3u && br_v17_rd(in + 4, 2u) >= BR_V19_VERSION) {
             for (uint32_t rep = 0u; rep < 3u; ++rep) {
                 uint32_t at = BR_V17_KIT_BYTES - 8u + rep * 2u;
@@ -656,9 +643,18 @@ static int br_v17_decode(const uint8_t *in, uint32_t len, br_session_v17_t *out,
                     out->voice_extra[rep][0] = (uint8_t)amount;
                     out->voice_extra[rep][1] = (uint8_t)mode;
                     out->voice_extra[rep][2] = (uint8_t)amp;
-                    out->voice_extra[rep][3] = br_v17_rd(in + 4, 2u) >= BR_V17_VERSION ? p[at + 1u] >> 3u : 0u;
+                    out->voice_extra[rep][3] = br_v17_rd(in + 4, 2u) >= BR_V20_VERSION ? p[at + 1u] >> 3u : 0u;
                 }
             }
+        }
+        if (sec == 3u && br_v17_rd(in + 4, 2u) < BR_V21_VERSION) {
+            /* Before v21 the last two KIT bytes were spare: the play settings take their defaults,
+             * and a stray non-zero byte counts as a clamp. */
+            for (uint32_t b = 0u; b < 2u; ++b) {
+                uint32_t at = BR_V17_KIT_BYTES - 2u + b;
+                if (at < slen && p[at] && clamps) ++*clamps;
+            }
+            out->kit.play_a = out->kit.play_b = 0;
         }
         if (sec == 2u && br_v17_rd(in + 4, 2u) >= BR_V18_VERSION) {
             uint32_t stride = slen / BR_V17_TRACKS;

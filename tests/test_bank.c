@@ -1,4 +1,4 @@
-/* SEL sound bank through the real app: table, browse, audition, load/undo, leave. */
+/* SEL sound bank through the real app: table, browse, audition, load, leave. */
 #define DINGHY_HOST 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
@@ -35,13 +35,9 @@ static int same_sound(uint32_t part, const br_bank_state_t *want)
 
 static void tick(uint32_t buttons) { br_sel_housekeeping(buttons); }
 
-/* To HOME from wherever. On the SMK-37 the HOME button (KNOB BANK) is "next category" on the synth
- * SOUNDS list, so there the list is left by a page button first. */
+/* To HOME from wherever, the SOUNDS list included. */
 static void leave_home(void)
 {
-#if BR_PRODUCT_SMK37
-    if (br_sel_browse() && br_ui.part != BR_DRUM_PART) { br_buttons(1u << BTN_ENV); tick(0u); }
-#endif
     br_buttons(1u << BTN_HOME); tick(0u);
 }
 
@@ -145,10 +141,10 @@ int main(void)
     br_bank_state_t nine; br_bank_state(&br_bank[9], &nine);
     br_ui.octave = 0;
     br_buttons(1u << BTN_OCT_UP); assert(br_ui.octave == 1 && !br_sel.loaded && same_sound(0u, &nine));
-    br_buttons(1u << BTN_OCT_DOWN); br_buttons(1u << BTN_OCT_DOWN); assert(br_ui.octave == -1 && !br_sel.undo_ready);
+    br_buttons(1u << BTN_OCT_DOWN); br_buttons(1u << BTN_OCT_DOWN); assert(br_ui.octave == -1);
     br_ui.octave = 0;
     br_buttons(1u << BTN_SEL);
-    assert(br_sel_browse() && br_sel.loaded && br_sel.undo_ready && same_sound(0u, &nine));
+    assert(br_sel_browse() && br_sel.loaded && same_sound(0u, &nine));
     br_sel_move(1);                                                     /* browse on, then leave: back to the load */
     assert(!br_sel.loaded);
     br_buttons(1u << BTN_ENV); tick(0u);
@@ -166,11 +162,6 @@ int main(void)
     assert(same_sound(0u, &kept));
     leave_home();
     assert(same_sound(0u, &kept));
-    /* Undo (not on a button now) still returns to the sound before the last load. */
-    br_buttons(1u << BTN_SEL); br_sel_move(1); br_buttons(1u << BTN_SEL);
-    assert(br_sel.undo_ready && br_sel_undo(&br_sel, &br_part[0].sound, &br_part[0].mod));
-    assert(same_sound(0u, &kept));
-    leave_home();
     br_load_preset(0u, BR_FIRST_PLAITS + 3u);
     br_bank_take(&before, &br_part[0].sound, &br_part[0].mod);
 
@@ -195,7 +186,7 @@ int main(void)
     br_buttons(1u << BTN_SEL); assert(br_sel_browse());
     br_buttons(1u << BTN_FX); tick(0u); assert(same_sound(0u, &two));
 
-    /* The kit has its own twelve-entry browser and independent cursor. */
+    /* The kit has its own nine-entry browser and independent cursor. */
     setup(); br_ui.part = BR_DRUM_PART; br_ui.page = BR_PAGE_HOME;
     br_kit_bank_state_t original, got, kept_kit;
     br_kit_bank_take(&original, &br_part[BR_DRUM_PART].sound);
@@ -204,17 +195,17 @@ int main(void)
     uint8_t note_before = br_seq_kit_note[0][0];
     br_buttons(1u << BTN_SEL);
     assert(br_sel_browse() && !br_sel.active && !strcmp(br_header_title(), "DRUM KITS"));
-    br_sel_move(-1); assert(br_sel.cursor[3] == 11u && br_sel.top[3] == 7u);
+    br_sel_move(-1); assert(br_sel.cursor[3] == BR_KIT_BANK_COUNT - 1u && br_sel.top[3] == BR_KIT_BANK_COUNT - 5u);
     br_draw(); br_sel_move(1); assert(br_sel.cursor[3] == 0u && br_sel.top[3] == 0u);
     for (uint32_t i = 0; i < BR_KIT_BANK_COUNT; ++i) {
         assert(br_preset_allowed_on_part(3u, br_kit_bank[i].preset));
-        if (i == 0u || i == 3u) {
+        if (i == 0u) {
             br_sound_t factory; br_preset_sound(br_kit_bank[i].preset, &factory);
             assert(br_kit_bank[i].timbre == factory.timbre && br_kit_bank[i].color == factory.color);
             assert(br_kit_bank[i].harmonics == factory.plaits_harmonics && br_kit_bank[i].decay == factory.decay);
             assert(br_kit_bank[i].snap == factory.drum_snap && br_kit_bank[i].tune == factory.tune);
         }
-        if (i >= 6u) assert(br_kit_bank[i].preset == BR_KIT_PLAITS);
+        assert(br_kit_bank[i].preset == BR_KIT_PLAITS);
         assert(strlen(br_kit_bank[i].name) <= 10u);
         for (uint32_t j = 0; j < i; ++j) assert(strcmp(br_kit_bank[i].name, br_kit_bank[j].name));
         br_sel.cursor[3] = (uint8_t)i; br_sel_show_now();
@@ -241,7 +232,7 @@ int main(void)
             assert(br_restore(&saved));
             assert(br_part[0].step[0] == BR_NOTE_STEP(60u, 100u));
             assert(br_part[BR_DRUM_PART].sound.preset == BR_KIT_PLAITS);
-            assert(br_part[BR_DRUM_PART].sound.timbre == br_kit_bank[i ? 9u : 6u].timbre);
+            assert(br_part[BR_DRUM_PART].sound.timbre == br_kit_bank[i ? BR_KIT_BANK_90S : BR_KIT_BANK_80S].timbre);
             assert(strstr(br_ui.message, "NOW SYNTH") != NULL);
         }
         setup(); br_ui.part = BR_DRUM_PART; br_ui.page = BR_PAGE_HOME;

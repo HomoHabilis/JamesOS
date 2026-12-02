@@ -73,7 +73,7 @@
 #define BR_UIT_TURN(e, n) (host_encoder[(e)] += (n))
 static uint32_t br_uit_host_steps_waiting(void)
 {
-    for (uint32_t e = 0u; e < 7u; ++e) if (host_encoder[e]) return 1u;
+    for (uint32_t e = 0u; e < 12u; ++e) if (host_encoder[e]) return 1u;
     return 0u;
 }
 #define BR_UIT_ENC_WAITING() br_uit_host_steps_waiting()

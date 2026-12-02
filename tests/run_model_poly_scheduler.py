@@ -15,7 +15,7 @@ if not objects:
     raise SystemExit('Build isolated per-core DSP objects with tests/run_poly_two_cores.py first')
 if not shim.exists():
     raise SystemExit('Missing per-core RNG shim; run tests/run_poly_two_cores.py first')
-flags = [*FLAGS, '-DBR_MODEL_MOD_EXPERIMENT=1']
+flags = [*FLAGS, '-DBR_MODEL_MOD=1']
 planner = out / 'planner.o'
 subprocess.run(['cc', *flags, '-c', 'firmware/src/audio_fixed8_plan_unit.c', '-o', str(planner)], cwd=ROOT, check=True)
 exe = out / 'test_model_poly_scheduler'

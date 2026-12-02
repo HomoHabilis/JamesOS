@@ -109,13 +109,7 @@ int main(void)
 }
 #else
 #include "../firmware/src/instrument_filter.c"
-#if FM1_NATIVE_OUTPUT_48K
-#define RATE 48000.0
-#elif FM1_NATIVE_OUTPUT_32K
-#define RATE 32000.0
-#else
 #define RATE 44100.0
-#endif
 
 static double gain_db(uint32_t c, uint32_t r, double hz, double amp, uint32_t kt, uint32_t note)
 {

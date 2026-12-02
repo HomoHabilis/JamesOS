@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#if !defined(BR_PATTERN_BANK_EXPERIMENT) || !BR_PATTERN_BANK_EXPERIMENT
+#if !defined(BR_PATTERN_BANK) || !BR_PATTERN_BANK
 #error "Pattern bank is an opt-in host-only experiment"
 #endif
 #include "pattern_bank.h"
@@ -85,6 +85,7 @@ static void replace(br_pattern_bank *b, unsigned slot, const uint8_t *data, size
     b->offset[slot]=b->size; b->length[slot]=n;
     memcpy(b->arena+b->size,data,n); b->size+=n; b->used|=(uint16_t)(1u<<slot);
 }
+#define BR_BANK_WORST (sizeof(br_pattern_snapshot)+(sizeof(br_pattern_snapshot)+63u)/64u+12u)
 int br_pattern_bank_prepare(br_pattern_bank *b, unsigned target,
     const br_pattern_snapshot *live, br_pattern_snapshot *work, size_t encoded_capacity) {
     /* A full 64-byte literal group costs one header. A short literal group
@@ -92,7 +93,7 @@ int br_pattern_bank_prepare(br_pattern_bank *b, unsigned target,
      * run's saving: zero runs save >=1 byte, as do repeat/match runs. Only
      * a trailing short group may remain uncharged. Thus the total is bounded
      * by n + ceil(n/64) + the 12-byte codec header, for all byte values. */
-    const size_t worst=sizeof *live+(sizeof *live+63u)/64u+12u;
+    const size_t worst=BR_BANK_WORST;
     if(!valid(b) || b->reserved || !live || !work || target>=FM1_PATTERN_COUNT || target==b->active ||
        intersects(live,sizeof *live,work,sizeof *work) ||
        intersects(b->arena,b->capacity,live,sizeof *live) ||
@@ -152,6 +153,21 @@ int br_pattern_bank_paste(br_pattern_bank *b, unsigned dest, br_pattern_snapshot
     if(dest==b->active) { memcpy(live,clipboard,sizeof *live); return BR_BANK_OK; }
     r=pack(clipboard,encoded,cap,&n); if(r!=BR_BANK_OK) return r;
     if(!fits(b,dest,n)) return BR_BANK_FULL;
+    replace(b,dest,encoded,n); return BR_BANK_OK;
+}
+size_t br_pattern_bank_stored_limit(const br_pattern_bank *b) {
+    return b && b->capacity>BR_BANK_WORST ? b->capacity-BR_BANK_WORST : 0u;
+}
+int br_pattern_bank_store(br_pattern_bank *b, unsigned dest, const br_pattern_snapshot *s,
+    uint8_t *encoded, size_t cap) {
+    size_t n, rest, limit; int r;
+    if(!valid(b) || b->reserved || dest>=FM1_PATTERN_COUNT || dest==b->active || !s || !encoded || !cap ||
+       intersects(s,sizeof *s,encoded,cap) || intersects(b->arena,b->capacity,s,sizeof *s) ||
+       intersects(b->arena,b->capacity,encoded,cap) || intersects(b,sizeof *b,s,sizeof *s) ||
+       intersects(b,sizeof *b,encoded,cap)) return BR_BANK_INVALID;
+    r=pack(s,encoded,cap,&n); if(r!=BR_BANK_OK) return r;
+    rest=b->size-b->length[dest]; limit=br_pattern_bank_stored_limit(b);
+    if(n>b->length[dest] && (rest>limit || n>limit-rest)) return BR_BANK_FULL;
     replace(b,dest,encoded,n); return BR_BANK_OK;
 }
 

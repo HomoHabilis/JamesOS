@@ -28,7 +28,8 @@ with tempfile.TemporaryDirectory(prefix="fm1-396-delay-") as temp:
     extracted = directory / "target_396_delay_extracted.h"
     eligibility, count = re.subn(
         r"\*\(volatile uint32_t \*\)\(uintptr_t\)(0x[0-9a-fA-F]+u)",
-        r"test_mmio_read(\1)", function("static int fm1_vp_target_eligible("))
+        r"test_mmio_read(\1)",
+        function("static int fm1_vp_target_clock_ok(") + "\n" + function("static int fm1_vp_target_eligible("))
     if count != 5:
         raise ValueError(f"expected five target clock MMIO reads, got {count}")
     extracted.write_text("\n\n".join((

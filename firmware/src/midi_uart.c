@@ -31,7 +31,7 @@ static int uart_midi_enqueue(uint32_t pkt)
 {
     if (mi_w - mi_r >= MQ) { midi_in_overflow = 1; return 0; }
     midi_in_time_q[mi_w % MQ] = fm1_ticks();
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
     midi_in_generation_q[mi_w % MQ] = br_midi_clock_generation;
 #endif
     midi_in_q[mi_w % MQ] = pkt;

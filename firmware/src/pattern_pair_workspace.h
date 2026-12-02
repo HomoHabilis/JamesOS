@@ -1,7 +1,7 @@
 /* Host-only model of the target's proposed pattern-storage scratch loan. */
 #ifndef FM1_PATTERN_PAIR_WORKSPACE_H
 #define FM1_PATTERN_PAIR_WORKSPACE_H
-#if (!defined(FM1_PAIR_STREAM_HOST_TEST) || !FM1_PAIR_STREAM_HOST_TEST || defined(FM1_DEVICE)) && (!defined(FM1_PATTERN_DEVICE_CANDIDATE) || !FM1_PATTERN_DEVICE_CANDIDATE)
+#if (!defined(FM1_PAIR_STREAM_HOST_TEST) || !FM1_PAIR_STREAM_HOST_TEST || defined(FM1_DEVICE)) && (!defined(FM1_PATTERN_DEVICE) || !FM1_PATTERN_DEVICE)
 #error "Pattern pair workspace is host-only until target loans are qualified"
 #endif
 #include <stddef.h>

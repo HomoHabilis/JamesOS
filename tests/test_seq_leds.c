@@ -113,18 +113,29 @@ int main(void) {
     assert(led(white(0))==FM1_LED_BRIGHT && led(white(1))==off_level(1));
     {
         uint32_t filter=br_master.fx.filter;
+#if SMK
+        /* SMK-37: no SELECT knob; the black keys select the lane (below), and SELECT turns do nothing. */
+        host_encoder[ENC_SELECT]=1; br_app_tick();
+        assert(br_ui.lane==0u && br_master.fx.filter==filter);
+        br_ui.lane=1u; br_ui.redraw=1u;
+#else
         host_encoder[ENC_SELECT]=1; br_app_tick();
         assert(br_ui.lane==1u && br_master.fx.filter==filter);
+#endif
         expect_grid(BR_DRUM_PART,1);
         assert(led(white(0))==off_level(0) && led(white(1))==FM1_LED_BRIGHT);
         br_ui.step_bank=2; expect_grid(BR_DRUM_PART,1); assert(led(white(5))==FM1_LED_BRIGHT);
         br_ui.step_bank=0;
+#if !SMK
         host_encoder[ENC_SELECT]=20; br_app_tick(); assert(br_ui.lane==BR_DRUM_LANES-1u);
         host_encoder[ENC_SELECT]=-20; br_app_tick(); assert(br_ui.lane==0u);
         br_ui.screen[BR_PAGE_SEQ]=1u;
         br_master.fx.filter=64u; host_encoder[ENC_SELECT]=1; br_app_tick();
         assert(br_master.fx.filter==65u && br_ui.lane==0u);
         br_ui.screen[BR_PAGE_SEQ]=0u;
+#else
+        br_ui.lane=0u;
+#endif
     }
     br_ui.lane=1; expect_grid(BR_DRUM_PART,1);
 #if SMK

@@ -62,7 +62,7 @@ int main(void)
 #define GLO_PAN_AT 1u
 #define GLO_FILTER_AT 2u
 #endif
-    static const struct { uint32_t screen; const char *title; } setup[4] = {{2u, "TEMPO"}, {7u, MIDI1}, {8u, MIDI2}, {9u, "USB AUDIO"}};
+    static const struct { uint32_t screen; const char *title; } setup[4] = {{2u, "TEMPO"}, {7u, MIDI1}, {8u, MIDI2}, {9u, "USB OUT"}};
     br_app_init(); host_after_intro(); fm1_ms = 3000u;
 
     /* GLO taps: the sound screens in order (six on the FM-1, five from PAN on the SMK-37), then around again. */
@@ -100,10 +100,12 @@ int main(void)
 #else
     expect(BR_PAGE_MIX, 0u, "MIXER", 6u, 0u);
 #endif
+#if !BR_PRODUCT_SMK37       /* (SMK-37: no SELECT knob) */
     /* Holding GLO and turning SELECT still jumps to the global filter, with no group change on release. */
     tap(BTN_HOME); down(BTN_GLO); for (uint32_t i = 0u; i < 700u; ++i) tick();
     host_encoder[ENC_SELECT] += 1; tick(); up(BTN_GLO);
     expect(BR_PAGE_MIX, 1u, "GLOBAL / FILTER", GLO_N, GLO_FILTER_AT);
+#endif
     /* OCT- + GLO opens TEMPO; GLO then reaches MIDI 1. */
     tap(BTN_HOME); down(BTN_OCT_DOWN); down(BTN_GLO); up(BTN_GLO); up(BTN_OCT_DOWN);
     expect(BR_PAGE_MIX, 2u, "TEMPO", 4u, 0u);
@@ -120,7 +122,9 @@ int main(void)
     tap(BTN_ENV); expect(BR_PAGE_ENV, 2u, "ENV / MOD SET", 3u, 2u);
     assert(!strcmp(br_control(0u).label, "DEPTH"));
     for (uint32_t part = 0u; part < BR_PARTS; ++part) {
-        br_ui.part = part; br_ui.page = BR_PAGE_ENV; tap(BTN_HOME); tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 1u);
+        br_ui.part = part; br_ui.page = BR_PAGE_ENV; tap(BTN_HOME); tap(BTN_HOME);
+        if (BR_PRODUCT_SMK37) { assert(br_ui.screen[BR_PAGE_HOME] == 4u); tap(BTN_HOME); }   /* SMK-37: HOME, settings, filter */
+        assert(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 1u);
         br_part[part].mod.target = BR_TARGET_PITCH; br_part[part].mod.amount = 33;
         br_part[part].sound.filter_env_depth = 0;
         {
@@ -140,10 +144,21 @@ int main(void)
     /* LFO has three pages on every track; EDIT cycles the kit, depths and patches. */
     for (uint32_t part = 0u; part < BR_PARTS; ++part) {
         br_ui.part = part; tap(BTN_HOME);
+#if BR_PRODUCT_SMK37
+        /* SMK-37: SCALE steps LFO 1, LFO 2, GLOBAL LFO, PATCH 1, PATCH 2, then LFO 1 again. */
+        for (uint32_t i = 0u; i < 7u; ++i) {
+            static const char *const title[5] = {"LFO 1", "LFO 2", "GLOBAL LFO", "PATCH 1", "PATCH 2"};
+            uint32_t at = i % 5u;
+            tap(BTN_LFO);
+            if (at < 3u) expect(BR_PAGE_LFO, at, title[at], 3u, at);
+            else expect(BR_PAGE_ROUTE, at - 3u, title[at], 2u, at - 3u);
+        }
+#else
         for (uint32_t i = 0u; i < 4u; ++i) {
             static const char *const title[3] = {"LFO 1", "LFO 2", "GLOBAL LFO"};
             tap(BTN_LFO); expect(BR_PAGE_LFO, i % 3u, title[i % 3u], 3u, i % 3u);
         }
+#endif
         br_ui.page = BR_PAGE_ENV; tap(BTN_HOME);
         down(BTN_OCT_DOWN); down(BTN_HOME); up(BTN_HOME); up(BTN_OCT_DOWN);
         expect(BR_PAGE_HOME, 2u, "MOD DEPTHS", 2u, 0u);
@@ -154,13 +169,10 @@ int main(void)
         tap(BTN_HOME); expect(BR_PAGE_HOME, 3u, "VOICE", 2u, 1u);
         down(BTN_OCT_DOWN); down(BTN_HOME); up(BTN_HOME); up(BTN_OCT_DOWN); assert(br_ui.screen[BR_PAGE_HOME] == 0u);
 #if BR_PRODUCT_SMK37
-        /* SMK-37: EDIT has no KIT LEVEL (FADER BANK opens it): PATCH 1, PATCH 2. */
-        for (uint32_t i = 0u; i < 4u; ++i) {
-            static const uint32_t screen[2] = {0u, 1u};
-            static const char *const title[2] = {"PATCH 1", "PATCH 2"};
-            tap(BTN_EDIT); expect(BR_PAGE_ROUTE, screen[i % 2u], title[i % 2u], 2u, i % 2u);
-            assert(br_ui.part == part);
-        }
+        /* SMK-37: a CHORD (EDIT) tap that switches Chord mode on opens the CHORD screen (HOME 5), and the tap that
+         * switches it off goes back; the patch pages are SCALE's (above). */
+        tap(BTN_EDIT); assert(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 5u && br_ui.part == part);
+        tap(BTN_EDIT); assert(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 0u && br_ui.part == part);
 #else
         for (uint32_t i = 0u; i < 4u; ++i) {
             static const uint32_t screen[3] = {3u, 0u, 1u};
@@ -181,9 +193,10 @@ int main(void)
                     if (screen >= br_screen_count()) continue;
                     if (page == BR_PAGE_ROUTE && screen == 2u) continue; /* retired screen ID */
 #if BR_PRODUCT_SMK37
-                    if (turn & 1) br_smk_track_turn(turn); else
-#endif
+                    { br_smk_track_turn(turn); tick(); }     /* the arrows */
+#else
                     { host_encoder[ENC_ALGORITHM] += turn; tick(); }
+#endif
                     {
                         const uint8_t *ring = 0;
                         uint32_t n = br_nav_ring(&ring), at = n ? br_nav_at(ring, n) : 0u;
@@ -192,7 +205,8 @@ int main(void)
                         /* SMK-37: KIT LEVEL is not in EDIT's ring, but FADER BANK opens it. */
                         /* ... and so is the MIXER (MIX screen 0) for GLO's ring. */
                         uint32_t outside = BR_PRODUCT_SMK37 && ((br_ui.page == BR_PAGE_ROUTE && s2 == 3u) ||
-                                                                (br_ui.page == BR_PAGE_MIX && s2 == 0u));
+                                                                (br_ui.page == BR_PAGE_MIX && s2 == 0u) ||
+                                                                (br_ui.page == BR_PAGE_HOME && (s2 == 5u || s2 == 6u)));   /* CHORD and CHORD PLAY: in no ring */
                         if (s2 >= br_screen_count() ||
                             (n && !outside && ring[at] != BR_NAV(br_ui.page, s2))) {
                             fprintf(stderr, "track change from part %u page %u screen %u (turn %d): part %u page %u screen %u\n",
@@ -247,23 +261,14 @@ int main(void)
         }
         tap(BTN_HOME);
     }
-    /* SNAP: knob 3 of the drum track's HOME on the Braids and sample kits (not the Plaits kit, whose
-     * four slots are taken); the TEMPO screen no longer has it. Switching kits keeps the value. */
+    /* The kit's HOME: knob 3 is MORPH. SNAP belonged to the retired Braids and sample kits and has no knob. */
     {
-        static const uint32_t kits[4] = {BR_KIT_BRAIDS, BR_KIT_808, BR_KIT_909, BR_KIT_PLAITS};
         br_ui.part = BR_DRUM_PART; tap(BTN_HOME); while (br_ui.screen[BR_PAGE_HOME]) tap(BTN_HOME);
-        for (uint32_t i = 0u; i < 4u; ++i) {
-            br_load_preset(BR_DRUM_PART, kits[i]); br_part[BR_DRUM_PART].sound.drum_snap = 40u; tick();
-            assert(br_ui.page == BR_PAGE_HOME && !br_ui.screen[BR_PAGE_HOME]);
-            memset(br_encoder_speed, 0, sizeof br_encoder_speed);
-            host_encoder[ENC_KNOB3] += 1; tick();
-            if (kits[i] == BR_KIT_PLAITS) assert(!strcmp(br_control(2u).label, "MORPH") && br_part[BR_DRUM_PART].sound.drum_snap == 40u);
-            else {
-                br_control_t c = br_control(2u);
-                assert(!strcmp(c.label, "SNAP") && br_part[BR_DRUM_PART].sound.drum_snap == 41u);
-                assert(br_control_widget(2u, &c) == BR_WIDGET_SNAP);
-            }
-        }
+        br_load_preset(BR_DRUM_PART, BR_KIT_PLAITS); br_part[BR_DRUM_PART].sound.drum_snap = 40u; tick();
+        assert(br_ui.page == BR_PAGE_HOME && !br_ui.screen[BR_PAGE_HOME]);
+        memset(br_encoder_speed, 0, sizeof br_encoder_speed);
+        host_encoder[ENC_KNOB3] += 1; tick();
+        assert(!strcmp(br_control(2u).label, "MORPH") && br_part[BR_DRUM_PART].sound.drum_snap == 40u);
         br_ui.part = 0u; down(BTN_OCT_DOWN); down(BTN_GLO); up(BTN_GLO); up(BTN_OCT_DOWN); expect(BR_PAGE_MIX, 2u, "TEMPO", 4u, 0u);
         host_encoder[ENC_KNOB3] += 1; tick(); assert(br_part[BR_DRUM_PART].sound.drum_snap == 40u);
         tap(BTN_HOME);

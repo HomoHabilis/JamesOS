@@ -87,7 +87,7 @@ def main() -> int:
     compile_one("float probe object", [*common, "-c", probe, "-o", probe_obj])
 
     sources = sorted((UP / "plaits").rglob("*.cc")) + sorted((UP / "stmlib").rglob("*.cc"))
-    sources += [PL / "plaits_c_api.cc", PL / "plaits_kit_c_api.cc"]
+    sources += [PL / "plaits_c_api.cc", SRC / "firmware/plaits_kit/plaits_kit_c_api.cc"]
     objects: list[Path] = []
     for source in sources:
         rel = source.relative_to(SRC).as_posix()

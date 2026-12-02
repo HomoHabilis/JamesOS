@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#ifndef EMU_CSTDIO
+#define EMU_CSTDIO
+#include <stdio.h>
+#endif

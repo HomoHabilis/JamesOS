@@ -13,9 +13,7 @@ static int32_t shape(uint32_t type, uint32_t amount, int32_t sample)
     assert(br_master_state.saturation==amount);
     assert(br_master_state.wow==(type==BR_HEAT_WOW?amount:0u));
     return br_master_shape(sample,br_master_state.saturation
-#if BR_FX_MASTER_COEFF_CACHE
                            ,br_master_state.stable_saturation_gain
-#endif
     );
 }
 int main(void)

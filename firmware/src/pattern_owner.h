@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef FM1_PATTERN_OWNER_H
 #define FM1_PATTERN_OWNER_H
-#if defined(FM1_DEVICE) && (!defined(FM1_PATTERN_TARGET_EXPERIMENT) || !FM1_PATTERN_TARGET_EXPERIMENT)
+#if defined(FM1_DEVICE) && (!defined(FM1_PATTERN_TARGET) || !FM1_PATTERN_TARGET)
 #error "Experimental pattern owner is host-only"
 #endif
 #include "pattern_bank.h"
@@ -49,7 +49,8 @@ int br_ps_host_export(br_pattern_bank *view, br_pattern_snapshot *active,
 int br_ps_select(uint32_t target);
 int br_ps_copy_pattern(uint32_t source);
 int br_ps_paste_pattern(uint32_t target);
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+#include "pattern_stored.h"
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
 #include "pattern_publication_irq.h"
 /* Experimental host bridge. Bind under a stopped quiescent transaction; queue
  * under the audio foreground claim. Service must run outside that claim when
@@ -62,6 +63,8 @@ int br_ps_runtime_cancel_stopped(void);
 /* Clear a reported runtime fault only while stopped and quiescent. If an
  * unseen request remains, it is canceled; a consumed handoff must finish. */
 int br_ps_runtime_reset_stopped(void);
+/* 1 when the audio side latched a bar-clock error with no switch in flight (transport is stopped). */
+int br_ps_runtime_idle_fault(void);
 /* Returns 1 on acknowledged completion, 0 while waiting, -1 on error. An
  * error after the swap leaves edits gated for explicit recovery. */
 int br_ps_runtime_service(void);

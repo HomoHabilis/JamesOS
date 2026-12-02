@@ -10,11 +10,11 @@ modified.
 
 Configurations:
   plain     the host flags every sequencer test uses
-  clock     plus -DBR_MIDI_CLOCK_EXPERIMENT=1, as tools/build.py sets for the device
+  clock     plus -DBR_MIDI_CLOCK=1, as tools/build.py sets for the device
   asan      the clock configuration under -fsanitize=address,undefined, built
             with gcc/g++ because this machine's clang has no ASan runtime
             (FM1_PLAITS_COLD_INIT_SIZE=0 only drops a clang size attribute)
-  patterns  the clock configuration plus BR_PATTERN_SONG_EXPERIMENT with the
+  patterns  the clock configuration plus BR_PATTERN_SONG with the
             slot-state stand-in the SMK-37 tree's --smk-preview uses (runs only
             the pattern-page test)
 
@@ -95,9 +95,9 @@ def build(config, log):
         raise SystemExit('No host DSP objects in build/host; run tools/build_braids_host.sh first')
     flags = list(FLAGS)
     if config in ('clock', 'asan', 'patterns'):
-        flags.append('-DBR_MIDI_CLOCK_EXPERIMENT=1')
+        flags.append('-DBR_MIDI_CLOCK=1')
     if config == 'patterns':
-        flags += ['-DBR_PATTERN_SONG_EXPERIMENT=1', '-DSEQTEST_PATTERN_STUBS=1']
+        flags += ['-DBR_PATTERN_SONG=1', '-DSEQTEST_PATTERN_STUBS=1']
     cc, cxx = 'cc', 'c++'
     if config == 'asan':
         cc, cxx = 'gcc', 'g++'

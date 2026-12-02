@@ -29,6 +29,19 @@ SDK_HASHES = {
 # sdk/tools/pack/uboot.boot. The package stores its banks encoded; the JLFS
 # content CRC is calculated on this decoded file, not the encoded bytes.
 MVAVE_BOOT_SHA256 = "b88747cb72afc554d6ca078594a89f4fdcea5a74d26345b633f8e2524e7e3415"
+# m-bootloader for the FM-1 (github.com/jvitkauskas/m-bootloader, MIT), the release file fm1-uboot.boot by its
+# SHA256SUMS. Accepted only in a whole-flash FM-1 package carried by the maker's update loader: the package
+# that moves a unit from the stock boot area to m-bootloader. Such a package must declare its VM region
+# "keep" (option 0x81): with 0x80 the maker's loader erases 0x93000-0xE7FFF, the project store included.
+MBOOT_FM1_SHA256 = {
+    "ea52dcec2658904c26fb3c9204dfa9437f094fbce341e0184af583954151e02d": "3.0-cd3eecf",
+}
+# The same release's smk37-uboot.boot, by the same SHA256SUMS: accepted only in a whole-flash SMK-37 package
+# carried by the maker's loader. The SMK-37 region table is pinned below with its VM region marked keep.
+MBOOT_SMK37_SHA256 = {
+    "29e4df85df53bb8dc9b9e85e245cd1cda7a83e87604ec7de3d3c4ae4d8ed44d8": "3.0-cd3eecf",
+}
+MBOOT_SHA256 = {**MBOOT_FM1_SHA256, **MBOOT_SMK37_SHA256}
 MVAVE_V15_OTA_SHA256 = "ef1f2db89b011fa53e71df363f0122de0ea896618c53fb53e8da676322004541"
 
 
@@ -94,7 +107,8 @@ def boot_data(data, entry):
         plain[start:start + length] = payload
         previous = start + length
     require(crc(plain) == entry["crc"], "SDK bootloader: decoded content CRC")
-    require(hashlib.sha256(plain).hexdigest() == MVAVE_BOOT_SHA256, "SDK bootloader: unrecognized decoded bytes")
+    require(hashlib.sha256(plain).hexdigest() in (MVAVE_BOOT_SHA256, *MBOOT_SHA256),
+            "SDK bootloader: unrecognized decoded bytes")
     return bytes(plain)
 
 
@@ -243,8 +257,9 @@ def validate(raw, app=None, loader=None, expected_identity=None):
     require(crc(eq) == eq_entry["crc"], "EQ configuration content CRC")
     for name, payload in (("uboot.boot", spl), ("cfg_tool.bin", cfg_tool), ("cfg/eq_cfg_hw.bin", eq)):
         digest = hashlib.sha256(payload).hexdigest()
-        require(digest == SDK_HASHES[name] or (name == "uboot.boot" and digest == MVAVE_BOOT_SHA256),
+        require(digest == SDK_HASHES[name] or (name == "uboot.boot" and digest in (MVAVE_BOOT_SHA256, *MBOOT_SHA256)),
                 f"SDK {name}: unrecognized bytes")
+    mboot = hashlib.sha256(spl).hexdigest() in MBOOT_SHA256
     outer, inner = jlfs(ota, 0, "OTA outer header"), jlfs(ota, 32, "OTA inner header")
     require(outer["name"] == inner["name"] == "usb_hid_ota.bin", "wrong OTA program name")
     require(outer["offset"] == 32 and outer["size"] == len(ota) - 32, "OTA body extent")
@@ -258,13 +273,28 @@ def validate(raw, app=None, loader=None, expected_identity=None):
         require(0 < packed <= 4096 and 0 < unpacked <= 4096, "OTA LZ4 block extent")
         expanded += lz4_block(cut(ota, pos, packed, "OTA LZ4 block"), unpacked, expanded); pos += packed
     require(len(expanded) == inner["offset"] and crc(expanded) == inner["crc"], "expanded OTA image CRC/length")
-    vendor_ota = not smk37 and hashlib.sha256(ota).hexdigest() == MVAVE_V15_OTA_SHA256
+    # The SMK-37 family's stock update loader is byte-identical to the FM-1 V15 vendor loader. A JamesOS-K
+    # from-stock package carries it, like the FM-1 from-V15 package; it writes the whole flash including the boot area.
+    vendor_ota = hashlib.sha256(ota).hexdigest() == MVAVE_V15_OTA_SHA256
     require(vendor_ota or b"FELUCCA-LOADER-1" in expanded, "unknown RAM update-loader protocol")
-    if smk37:
+    if mboot:
+        require(vendor_ota, "m-bootloader boot area outside a package carried by the maker's loader")
+        require(hashlib.sha256(spl).hexdigest() in (MBOOT_SMK37_SHA256 if smk37 else MBOOT_FM1_SHA256),
+                "m-bootloader of the other product")
+        # VM option 0x81, "keep": the package for a unit on JamesOS 1.0b, whose projects must survive. 0x80, FM-1 only:
+        # M-VAVE's loader erases 0x93000-0xE7FFF, the project store included. That is the package for an FM-1 on
+        # M-VAVE's V16 firmware, whose larger image leaves its own code in the store; it is reported with V16's
+        # loader name, so an installer that waits for the exact loader never writes it to another unit.
+        clears_vm = entries[2]["reserved"] == 0x80 and not smk37
+        require(entries[2]["reserved"] == 0x81 or clears_vm, "m-bootloader move package would erase the project store (VM option is not 0x81)")
+    else:
+        clears_vm = False
+    if smk37 and not vendor_ota:
         require(b"FELUCCA-LOADER-1JAMESOS-K-SMK37!" in expanded[:64], "wrong SMK-37 loader")
     if loader is not None: require(bytes(expanded) == loader, "packaged loader differs from built RAM program")
     return {"identity": identity, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
-            "loader_identity": "ota-FM-1_015" if vendor_ota else loader_identity(expanded, smk37=smk37),
+            "clears_vm": clears_vm,
+            "loader_identity": ("ota-SMK-37 family stock loader" if smk37 else "ota-FM-1_016" if clears_vm else "ota-FM-1_015") if vendor_ota else loader_identity(expanded, smk37=smk37),
             "loader_identity_source": "pinned V15 loader; hardware-observed" if vendor_ota else "embedded loader string",
             "app_slot": app_slot, "app_bytes": len(app) if app is not None else None,
             "ota_bytes": len(expanded), "chip": "AC791N", "format_valid": True}

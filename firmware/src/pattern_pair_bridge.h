@@ -1,4 +1,3 @@
-/* Host-only certified adapter for conservative page-streamed pairs. */
 #ifndef FM1_PATTERN_PAIR_BRIDGE_H
 #define FM1_PATTERN_PAIR_BRIDGE_H
 #include "pattern_pair_project.h"

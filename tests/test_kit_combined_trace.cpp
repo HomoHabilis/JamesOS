@@ -1,4 +1,4 @@
-#include "../firmware/plaits/plaits_kit_c_api.h"
+#include "../firmware/plaits_kit/plaits_kit_c_api.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

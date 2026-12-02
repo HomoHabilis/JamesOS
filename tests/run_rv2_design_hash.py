@@ -18,7 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FLAGS = ['-std=gnu11', '-O2', '-fwrapv', '-ffp-contract=off', '-fno-fast-math',
          '-Wall', '-Wno-unused-function']
-BUILDS = [('shipped', []), ('linestruct', ['-DRV2_LINE_STRUCT=1'])]
+# The pinned hashes are of the prototype's level (RV2_LINE_GAIN=1); the shipped 4 only scales gin and gout.
+BUILDS = [('shipped', ['-DRV2_LINE_GAIN=1']), ('linestruct', ['-DRV2_LINE_GAIN=1', '-DRV2_LINE_STRUCT=1'])]
 EXPECTED = {
     'shipped plain': '98a11dd1ed68db3e',
     'shipped override0': '73c652457bae40d3',

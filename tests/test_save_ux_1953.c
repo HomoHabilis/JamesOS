@@ -1,9 +1,11 @@
 #define DINGHY_HOST 1
+#define FM1_START_NOTE_TEST 1
 #define DINGHY_DEVICE_SAVE_TEST 1
-#define FM1_PATTERN_TARGET_EXPERIMENT 1
-#define FM1_PATTERN_PROJECT_TARGET_EXPERIMENT 1
+#define FM1_PATTERN_TARGET 1
+#define FM1_PATTERN_PROJECT_TARGET 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
+volatile fm1_start_note_t fm1_start_note;
 volatile unsigned fm1_project_old_format_seen;   /* pattern_project.c is not linked here */
 #undef main
 #include <assert.h>
@@ -29,7 +31,7 @@ static void tap(unsigned k){fm1_in.buttons|=1u<<k;host_pressed|=1u<<k;tick();fm1
 static void knob(int n){host_encoder[ENC_KNOB1]+=n;tick();}
 static void knob2(int n){host_encoder[ENC_KNOB2]+=n;tick();}
 int main(void){
- br_app_init();fm1_ms=2000;es_project_boot_state=1;es.current=0;es_directory[0].state=1;strcpy(es_directory[0].name,"PROJECT OLD");
+ br_app_init();fm1_start_note.storage=FM1_START_STORAGE_OK;fm1_ms=2000;es_project_boot_state=1;es.current=0;es_directory[0].state=1;strcpy(es_directory[0].name,"PROJECT OLD");
 #ifdef BR_SAVE_FAST_LIST_TEST
  { es_record preview; memset(es_directory,0,sizeof es_directory); es.mode=3; es.slot=0; br_recording=1u;
    es_scan_tick(); assert(fast_calls==1 && es_directory[0].state==5 && !es_slot_ready(0) && br_recording);
@@ -67,8 +69,8 @@ int main(void){
    br_recording=0u;
    br_ui.page=BR_PAGE_HOME;
  }
- tap(BTN_SAVE);assert(es.mode==1 && es.action==0);tap(BTN_OCT_UP);assert(es.mode==1&&!saves);
- tap(BTN_SAVE);assert(es.mode==0&&saves==1&&es.current==0&&!strcmp(es_directory[0].name,"PROJECT OLD"));
+ tap(BTN_SAVE);assert(es.mode==1 && es.action==0);tap(BTN_OCT_UP);assert(es.mode==1&&!saves && !fm1_start_note.save_verified);
+ tap(BTN_SAVE);assert(es.mode==0&&saves==1&&es.current==0&&!strcmp(es_directory[0].name,"PROJECT OLD") && fm1_start_note.save_verified==1);
  tap(BTN_SAVE);knob(1);assert(es.action==1);tap(BTN_SAVE);assert(es.mode==3&&es.slot_purpose==0);
  es_directory[1].state=1;strcpy(es_directory[1].name,"OTHER");knob(1);assert(es.slot==1);tap(BTN_SAVE);assert(es.mode==4&&!strcmp(es.name,"OTHER       "));
  knob(1);assert(es.cursor==0 && es.name[0]=='P' && es_knob_active==0u);knob(-1);assert(es.name[0]=='O');
@@ -76,8 +78,8 @@ int main(void){
  tap(BTN_OCT_UP);assert(es.mode==4 && saves==1);tap(BTN_SAVE);assert(es.mode==6&&saves==1);
  tap(BTN_SAVE);assert(es.mode==5&&saves==1);tap(BTN_SAVE);assert(es.mode==0&&saves==2&&es.current==1);
  tap(BTN_SAVE);knob(1);tap(BTN_SAVE);es_directory[2].state=2;knob(1);tap(BTN_SAVE);assert(es.mode==4&&!memcmp(es.name,"SLOT 03",7));
- tap(BTN_SAVE);assert(es.mode==6);save_result=FM1_PROJECT_WORKING_FAILED;tap(BTN_SAVE);
- assert(es.mode==4&&es.current==1&&!strcmp(es.error,"SAVED; WORK SAVE FAILED")&&saves==3);save_result=PFS_OK;
+ tap(BTN_SAVE);assert(es.mode==6);save_result=FM1_PROJECT_WORKING_FAILED;fm1_start_note.save_verified=0;tap(BTN_SAVE);
+ assert(es.mode==4&&es.current==1&&!strcmp(es.error,"SAVED; WORK SAVE FAILED")&&saves==3 && !fm1_start_note.save_verified);save_result=PFS_OK;
  tap(BTN_PLAY);assert(es.mode==4&&br_playing);tap(BTN_PLAY);assert(es.mode==4&&!br_playing);
  tap(BTN_HOME);tap(BTN_SAVE);knob(2);assert(es.action==2);tap(BTN_SAVE);assert(es.mode==3&&es.slot_purpose==1);
  tap(BTN_OCT_UP);assert(es.mode==3&&!loads);es_directory[0].state=1;es.slot=0;tap(BTN_SAVE);assert(es.mode==2&&es.pending==1);
@@ -100,8 +102,8 @@ int main(void){
    assert(!br_engine_quiet()); br_playing=1; es_open(); assert(br_playing && !br_engine_quiet()); es_close(); br_playing=0; br_key_up(1u);
    assert(br_quiescent_transaction_begin()); assert(!es_silence_for_save()); br_quiescent_transaction_end();
    es.current=0;es_directory[0].state=1; br_playing=1;
-   assert(!es_write(0,"TEST") && !strcmp(es.error,"STOP PLAYBACK"));
-   br_playing=0; br_key_down(2u,1); memset(audio,0,sizeof audio);assert(app_audio(audio,BR_BLOCK)==FM1_AUDIO_RENDER_OK);
+   assert(es_write(0,"TEST") && !br_playing && br_engine_quiet() && br_fx_quiet());   /* playing: SAVE stops and saves */
+   br_key_down(2u,1); memset(audio,0,sizeof audio);assert(app_audio(audio,BR_BLOCK)==FM1_AUDIO_RENDER_OK);
    assert(es_write(0,"TEST") && br_engine_quiet() && br_fx_quiet());
  }
  /* Error notices last exactly two seconds longer, including quick-save

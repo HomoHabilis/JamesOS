@@ -22,7 +22,7 @@ int main(int argc,char **argv) {
     if(bpm<60||bpm>240||swing>77||count!=11||entries>64||loop>1)die("unsupported song metadata");
     br_app_init();if(!br_pattern_session_bind(&session_scratch,sizeof session_scratch))die("session scratch");
     for(unsigned i=0;i<3;i++){unsigned index=get();if(index>=BR_BANK_COUNT)die("sound index");br_bank_state(&br_bank[index],&bs);br_bank_put(&bs,&br_part[i].sound,&br_part[i].mod);}
-    br_kit_bank_apply(&br_kit_bank[9],&br_part[3].sound);br_bpm=bpm;br_swing=swing;
+    br_kit_bank_apply(&br_kit_bank[BR_KIT_BANK_90S],&br_part[3].sound);br_bpm=bpm;br_swing=swing;
     if(br_pattern_bank_init(&source,source_arena,7756)!=BR_BANK_OK)die("bank init");
     fm1_pattern_song_init(&src_song);
     for(unsigned p=0;p<count;p++) {

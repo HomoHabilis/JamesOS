@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Bounded private MIDI test protocol; all work runs in the main loop.
- * Session upload changes RAM only. It never saves or writes flash. */
+ * Session upload changes RAM only. */
 #include "instrument_math.h"
 #if defined(FM1_PATTERN_DELETE_SIZING) && FM1_PATTERN_DELETE_SIZING
 #include "project_delete_gate.h"
@@ -15,6 +15,12 @@ static int (*volatile br_size_cancel)(pdg_gate *,const uint8_t *)=pdg_cancel;
 #include "midi_clock_diag.h"
 #include "instrument_pipeline_policy.h"
 #include "instrument_failure_job_profile.h"
+/* Panel buttons the 0x9D synthetic-edge diagnostic may press (see there). */
+#if BR_PRODUCT_SMK37
+#define BR_DIAG_PANEL_BUTTONS 18u
+#else
+#define BR_DIAG_PANEL_BUTTONS 14u
+#endif
 #include "instrument_worker_diag87.h"
 #ifndef FM1_DEVELOPMENT_DIAGNOSTICS
 #define FM1_DEVELOPMENT_DIAGNOSTICS 1
@@ -41,6 +47,7 @@ static uint32_t fm1_ticks(void) { return ++br_diagnostic_host_ticks; }
 #include "../hal/fm1_cpu1_autostart_policy.h"
 #if defined(FM1_DEVICE)
 #include "../hal/fm1_cpu1_worker.h"
+#include "start_note.h"
 #endif
 #define BR_DIAGNOSTIC_SESSION_CHUNKS ((sizeof(br_session_t) + 31u) / 32u)
 #define BR_DIAGNOSTIC_CHUNK_WORDS ((BR_DIAGNOSTIC_SESSION_CHUNKS + 31u) / 32u)
@@ -51,13 +58,13 @@ static br_session_t br_diagnostic_session;
 #endif
 static uint32_t br_diagnostic_chunks[BR_DIAGNOSTIC_CHUNK_WORDS];
 static uint32_t br_diagnostic_upload_length;
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DEVICE_CANDIDATE) && FM1_PATTERN_DEVICE_CANDIDATE && defined(FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY) && FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DEVICE) && FM1_PATTERN_DEVICE && defined(FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY) && FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY
 static uint32_t br_import_nonce, br_import_length, br_import_slot, br_import_state, br_import_last_ms;
 static int br_import_result;
 static char br_import_name[PS_NAME_BYTES];
 static uint8_t br_import_digest[32];
 static uint32_t br_export_nonce, br_export_slot, br_export_length, br_export_last_ms, br_export_closed_nonce;
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
 static unsigned br_export_raw;
 #endif
 static char br_export_name[PS_NAME_BYTES];
@@ -66,8 +73,25 @@ typedef char br_export_buffer_fits[(sizeof(br_diagnostic_session)>=PPS_MAX_PAYLO
 #include "pattern_sha256.h"
 #endif
 static uint32_t br_diagnostic_snapshot_valid;
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DELETE_PROTOCOL_EXPERIMENT) && FM1_PATTERN_DELETE_PROTOCOL_EXPERIMENT
-#if !defined(FM1_PATTERN_DELETE_EXPERIMENT) || !FM1_PATTERN_DELETE_EXPERIMENT || !defined(FM1_PATTERN_DEVICE_CANDIDATE) || !FM1_PATTERN_DEVICE_CANDIDATE
+/* JCP SESSION_READ (instrument_jcp.h): count bytes of the session record from offset, as command 0x63 reads them
+ * (the same snapshot buffer; offset 0 takes a fresh copy). 0: refused now (a project transfer holds the buffer). */
+static uint32_t br_jcp_session_part(uint32_t offset, uint32_t count, uint8_t *out)
+{
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DEVICE) && FM1_PATTERN_DEVICE && defined(FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY) && FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY
+    if (br_export_nonce || br_import_state) return 0u;
+#endif
+    if (!count || offset >= sizeof(br_session_t) || count > sizeof(br_session_t) - offset) return 0u;
+    if (!offset) {
+        if (!br_capture(&br_diagnostic_session)) return 0u;
+        br_diagnostic_snapshot_valid = 1u;
+        memset(br_diagnostic_chunks, 0, sizeof br_diagnostic_chunks);
+    }
+    if (!br_diagnostic_snapshot_valid) return 0u;
+    memcpy(out, (const uint8_t *)&br_diagnostic_session + offset, count);
+    return count;
+}
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DELETE_PROTOCOL) && FM1_PATTERN_DELETE_PROTOCOL
+#if !defined(FM1_PATTERN_DELETE) || !FM1_PATTERN_DELETE || !defined(FM1_PATTERN_DEVICE) || !FM1_PATTERN_DEVICE
 #error "Delete protocol requires a guarded device candidate"
 #endif
 #include "project_delete_protocol.h"
@@ -77,7 +101,7 @@ static int br_delete_review(void *ctx,uint8_t slot,uint8_t kind,uint8_t name[PDG
  if(br_import_state||br_export_nonce||br_diagnostic_upload_length||br_playing||!br_engine_quiet()||!br_fx_quiet())return FM1_PROJECT_BUSY;
  if(kind==PDG_UNAVAILABLE)return fm1_fixed_runtime_inspect_unreadable_experiment(&br_ps_target_fixed_runtime,slot,digest);
  if(kind==PDG_RAW) {
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
   uint8_t before[PDG_DIGEST];
   rc=fm1_fixed_runtime_inspect_unreadable_experiment(&br_ps_target_fixed_runtime,slot,before);
   if(rc!=PFS_OK)return rc;
@@ -102,7 +126,7 @@ static int br_delete_perform(void *ctx,const pdg_review *r) {
  int rc;(void)ctx;
  if(br_import_state||br_export_nonce||br_diagnostic_upload_length||br_playing||!br_engine_quiet()||!br_fx_quiet())return FM1_PROJECT_BUSY;
  if(r->kind==PDG_RAW) {
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
   uint32_t length=0; char name[PS_NAME_BYTES];
   br_diagnostic_snapshot_valid=0;memset(br_diagnostic_chunks,0,sizeof br_diagnostic_chunks);
   rc=fm1_fixed_runtime_export_raw(&br_ps_target_fixed_runtime,r->slot,br_diagnostic_session.b,PPS_MAX_PAYLOAD,&length,name);
@@ -514,14 +538,44 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
      * state that the still-running worker may own. */
     if (br_engine_pipeline_uncontained_fault_get() &&
         !br_pipeline_fault_command_allowed(cmd)) return 0;
-#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DEVICE_CANDIDATE) && FM1_PATTERN_DEVICE_CANDIDATE && defined(FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY) && FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY
+#if BR_PRODUCT_SMK37 && defined(FM1_DEVICE) && defined(BR_CLOCK_PROBE) && BR_CLOCK_PROBE
+    if (cmd == 0x9cu && !n) {                    /* read-only clock and power registers (hal/fm1_clock_probe.h) */
+        uint32_t words[19], irq = irq_save();
+        fm1_clock_probe_words(words, fm1_boot.p3_rst, fm1_boot.rst_src);
+        words[0] |= (uint32_t)smk37_official_cleanup << 8;   /* bit 8: this boot erased a staged official loader */
+        irq_restore(irq);
+        for (i = 0u; i < 19u; ++i) br_diagnostic_word(reply + 4u * i, words[i]);
+        *reply_n = 76u; return 1;
+    }
+    if (cmd == 0xa3u && !n) {                    /* read-only pad readings; the rise maxima restart on each read */
+        uint32_t irq = irq_save();
+        for (i = 0u; i < SMK_NPAD; ++i) {
+            uint16_t v[4] = {fm1_in.pad_raw[i], fm1_in.pad_base[i], smk_pad_probe_rise[i], smk_pad_probe_onsets[i]};
+            for (uint32_t k = 0u; k < 4u; ++k) { reply[8u*i+2u*k] = (uint8_t)v[k]; reply[8u*i+2u*k+1u] = (uint8_t)(v[k] >> 8); }
+            smk_pad_probe_rise[i] = 0u;
+        }
+        irq_restore(irq);
+        *reply_n = 8u * SMK_NPAD; return 1;
+    }
+    if (cmd == 0xa4u && !n) {                    /* read-only wheels, pedal, battery, faders and the mod amount */
+        uint32_t irq = irq_save();
+        uint16_t v[12] = {fm1_in.wheel[0], fm1_in.wheel[1], fm1_in.pedal, fm1_in.batt,
+                          fm1_in.fad_raw[0], fm1_in.fad_raw[1], fm1_in.fad_raw[2], fm1_in.fad_raw[3],
+                          br_ui.part < BR_SYNTH_PARTS ? br_smk_mod_wheel[br_ui.part] : 0u,
+                          (uint16_t)(fm1_in.pedal < 640u), (uint16_t)br_ui.part, 0u};
+        irq_restore(irq);
+        for (i = 0u; i < 12u; ++i) { reply[2u*i] = (uint8_t)v[i]; reply[2u*i+1u] = (uint8_t)(v[i] >> 8); }
+        *reply_n = 24u; return 1;
+    }
+#endif
+#if defined(FM1_DEVICE) && defined(FM1_PATTERN_DEVICE) && FM1_PATTERN_DEVICE && defined(FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY) && FM1_PATTERN_RUNTIME_TARGET_LINK_ONLY
     if (br_import_state!=0u && (uint32_t)(fm1_ms-br_import_last_ms)>=120000u) { br_import_state=0; br_import_nonce=0; br_import_length=0; memset(br_diagnostic_chunks,0,sizeof br_diagnostic_chunks); }
     if (br_export_nonce && (uint32_t)(fm1_ms-br_export_last_ms)>=120000u) { br_export_nonce=0; br_export_length=0; }
     /* Project list v1: six status/name entries per bounded page. PRESENT
      * means CRC-checked, not semantically validated or guaranteed loadable. */
-#if defined(FM1_PATTERN_DELETE_PROTOCOL_EXPERIMENT) && FM1_PATTERN_DELETE_PROTOCOL_EXPERIMENT
+#if defined(FM1_PATTERN_DELETE_PROTOCOL) && FM1_PATTERN_DELETE_PROTOCOL
     if(cmd==0xe0u&&!n){reply[0]='P';reply[1]='D';reply[2]='L';reply[3]=1u;*reply_n=4u;return 1;}
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
     if(cmd==0xe5u&&!n){reply[0]='P';reply[1]='D';reply[2]='R';reply[3]=1u;*reply_n=4u;return 1;}
 #endif
     if(cmd>=PDP_REVIEW&&cmd<=PDP_CANCEL){unsigned out=0;int handled=pdp_dispatch(&br_project_delete_gate,&br_project_delete_ops,(uint8_t)cmd,body,n,fm1_ms,reply,&out);*reply_n=out;return handled;}
@@ -545,7 +599,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
 #endif
     if (cmd==0xdbu && !n) { reply[0]='P';reply[1]='E';reply[2]='X';reply[3]=1u;*reply_n=4u;return 1; }
     if (br_export_nonce && ((cmd>=0xd6u && cmd<=0xdau) || cmd==0x63u || cmd==0x64u || cmd==0x65u)) return 0;
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
     if(cmd==0xe4u && !n) { reply[0]='P';reply[1]='R';reply[2]='X';reply[3]=1u;*reply_n=4u;return 1; }
     if ((cmd>=0xdcu && cmd<=0xdeu) || cmd==0xe4u) {
 #else
@@ -556,7 +610,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
         nonce=(uint32_t)body[0]|(uint32_t)body[1]<<8|(uint32_t)body[2]<<16|(uint32_t)body[3]<<24;
         if(!nonce) return 0;
         if(cmd==0xdcu
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
            || cmd==0xe4u
 #endif
         ) {
@@ -564,7 +618,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
             if(n!=5u || body[4]>=12u || br_import_state || br_diagnostic_upload_length) return 0;
             if(br_export_nonce) {
                 if(nonce!=br_export_nonce || body[4]!=br_export_slot) return 0;
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
                 if((cmd==0xe4u)!=(br_export_raw!=0))return 0;
 #endif
                 result=PFS_OK;
@@ -572,7 +626,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
                 fm1_pattern_sha256 sha;
                 br_diagnostic_snapshot_valid=0; br_diagnostic_upload_length=0;
                 memset(br_diagnostic_chunks,0,sizeof br_diagnostic_chunks);
-#if defined(FM1_PATTERN_RAW_EXPORT_EXPERIMENT) && FM1_PATTERN_RAW_EXPORT_EXPERIMENT
+#if defined(FM1_PATTERN_RAW_EXPORT) && FM1_PATTERN_RAW_EXPORT
                 br_export_raw=(cmd==0xe4u);
                 result=br_export_raw?fm1_fixed_runtime_export_raw(&br_ps_target_fixed_runtime,body[4],br_diagnostic_session.b,PPS_MAX_PAYLOAD,&br_export_length,br_export_name):
 #else
@@ -719,12 +773,34 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
         br_diagnostic_word(reply + 8u, FS);
         br_diagnostic_word(reply + 12u, HALF_FRAMES);
         br_diagnostic_word(reply + 16u, br_diagnostic_abort);
-#if defined(FM1_PLAITS_PHASE_LUT) && FM1_PLAITS_PHASE_LUT
-        br_diagnostic_word(reply + 20u, 1u);
-#else
         br_diagnostic_word(reply + 20u, 0u);
-#endif
         *reply_n = 24u;
+#if BR_AUDIO_TRACE && defined(FM1_DEVICE)
+    } else if (cmd == 0xBBu && n == 4u) {
+        /* One trace record after sequence S (body: S as u32 LE; 0 = the oldest there is): the 124-byte
+         * record of instrument_trace.c (first word = its sequence; if S fell out of the ring this is the
+         * oldest available, so the host sees the gap), or 'NONE' + the newest sequence seen (8 bytes). */
+        uint32_t after = (uint32_t)body[0] | (uint32_t)body[1] << 8 | (uint32_t)body[2] << 16 | (uint32_t)body[3] << 24;
+        uint32_t got = br_audio_trace_read(after, reply);
+        if (!got) {
+            reply[0] = 'N'; reply[1] = 'O'; reply[2] = 'N'; reply[3] = 'E';
+            br_diagnostic_word(reply + 4u, fm1_audio_metrics.blocks);
+            got = 8u;
+        }
+        *reply_n = got;
+#endif
+#if BR_IDLE_STAGE_TICKS && defined(FM1_DEVICE)
+    } else if (cmd == 0xB9u && !n) {
+        /* Idle-stage ticks, 26 words (104 bytes): 24 averages (ticks, exponential over 64 halves), the worst
+         * whole window, the halves counted. Word i (0..20) = stamp i+1 minus stamp i; the stamps are listed in
+         * idle_stage_ticks.h. Word 21 = whole window, 22 = CPU1 stream-job pickup latency (stamp 22 minus 18; 0
+         * if no stream job ran), 23 = CPU1 pre hook + master begin_block, 24 = worst whole window (cleared by
+         * 0x61), 25 = halves counted. */
+        uint32_t words[26];
+        br_idle_stage_snapshot(words);
+        for (i = 0; i < 26u; ++i) br_diagnostic_word(reply + 4u * i, words[i]);
+        *reply_n = 104u;
+#endif
     } else if (cmd == 0xA0u && !n) {
         /* Versioned read-only SAVE/restore protection status. Unknown flags
          * must be treated as protected by clients. */
@@ -745,6 +821,11 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
         br_diagnostic_word(reply + 16u, fl_stats.resets);
         br_diagnostic_word(reply + 20u, fl_stats.jedec);
         *reply_n = 24u;
+    } else if (cmd == 0xB1u && !n) {
+        /* Why this start went the way it did (start_note.h), every build level, read-only:
+         * supply step outcome, reset values, the 11 supply registers it saw, rescue reason. */
+        fm1_start_note_pack(&fm1_start_note, reply);
+        *reply_n = FM1_START_NOTE_BYTES;
 #endif
     } else if (cmd == 0x68u && !n) {
         /* Legacy raw export: no build adopts an old record any more. */
@@ -883,9 +964,10 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
             br_diagnostic_snapshot_valid = 0u;
             br_diagnostic_upload_length = 0u;
             memcpy((uint8_t *)&br_diagnostic_session, body + 2u, count);
-            /* JSES versions 17 and 18 are accepted. */
+            /* JSES versions 17 to 22 are accepted (br_restore validates the rest). */
             if (memcmp(br_diagnostic_session.b, "JSES", 4) ||
-                (br_diagnostic_session.b[4] != BR_V17_VERSION && br_diagnostic_session.b[4] != BR_V17_LEGACY_VERSION) || br_diagnostic_session.b[5]) return 0;
+                (br_diagnostic_session.b[4] != BR_V17_VERSION && br_diagnostic_session.b[4] != BR_V21_VERSION && br_diagnostic_session.b[4] != BR_V20_VERSION && br_diagnostic_session.b[4] != BR_V19_VERSION &&
+                 br_diagnostic_session.b[4] != BR_V18_VERSION && br_diagnostic_session.b[4] != BR_V17_LEGACY_VERSION) || br_diagnostic_session.b[5]) return 0;
             br_diagnostic_upload_length = sizeof(br_session_t);
         }
         if (!br_diagnostic_upload_length || offset % 32u ||
@@ -912,8 +994,9 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
             br_engine_pipeline_test_uncontained_fault_latch();
         }
 #endif
+        if (!br_poly_before_engine_init()) return 0;   /* the restore rebuilds the engines: not under the poly voices */
         if (!br_quiescent_transaction_begin()) return 0;
-#if defined(BR_PATTERN_SONG_EXPERIMENT) && defined(BR_PATTERN_OWNER_HOST) && BR_PATTERN_OWNER_HOST
+#if defined(BR_PATTERN_SONG) && defined(BR_PATTERN_OWNER_HOST) && BR_PATTERN_OWNER_HOST
         /* A session-only upload replaces the live take, so it must not retain
          * patterns or queued transitions from a different session. */
         if(!br_ps_host_can_reset()) { br_quiescent_transaction_end(); return 0; }
@@ -926,7 +1009,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
             br_quiescent_transaction_end();
             return 0;
         }
-#if defined(BR_PATTERN_SONG_EXPERIMENT) && defined(BR_PATTERN_OWNER_HOST) && BR_PATTERN_OWNER_HOST
+#if defined(BR_PATTERN_SONG) && defined(BR_PATTERN_OWNER_HOST) && BR_PATTERN_OWNER_HOST
         /* Under the same stopped transaction the preflight makes reset
          * deterministic: Pattern 1 becomes the restored four-track take. */
         if(!br_ps_host_reset()) return 0; /* keep quarantine/mute on invariant failure */
@@ -1393,8 +1476,10 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
 #endif
     } else if (cmd == 0xCCu && n == 4u && body[0] == 'B' && body[1] == 'R' && body[2] == 1u) {
         /* Hold a punch-in effect (0 = none, 1..4) without the keys, for timing runs. */
+        uint32_t effect = body[3] <= BR_PUNCH_TREM ? body[3] : 0u;
         br_punch_loop_len = br_punch_cfg.loop_len & 3u;
-        br_punch_effect = body[3] <= BR_PUNCH_TREM ? body[3] : 0u;
+        br_punch_mode = br_punch_cfg_mode(&br_punch_cfg, effect);   /* the settings' own mode: no key is held */
+        br_punch_effect = effect;
         reply[0] = 1u; *reply_n = 1u;
     } else if (cmd == 0xCAu && !n) {
 #if defined(FM1_DEVICE)
@@ -1725,6 +1810,8 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
         irq_restore(irq);
 #endif
         *reply_n = 16u;
+#endif
+#if FM1_DIAG_PANEL_EDGES
     } else if (cmd == 0x9Du && (!n || (n == 6u && body &&
                body[0]=='B' && body[1]=='R' && body[2]==1u))) {
 #if defined(FM1_DEVICE)
@@ -1743,8 +1830,10 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
                     (br_ui.previous_keys & br_pattern_diag_key)) br_pattern_diag_key=0u;
             else
 #endif
-            if(kind==1u && id<14u && value==0u)br_project_diag_down=1u<<id;
-            else if(kind==2u && id<14u && value==0u)br_project_diag_up=1u<<id;
+            /* The 14 shared panel buttons; the SMK-37 adds LEFT, RIGHT, FADER BANK and
+             * NOTE REPEAT (14..17, hal/smk37/smk37_input.h), read from the same edges. */
+            if(kind==1u && id<BR_DIAG_PANEL_BUTTONS && value==0u)br_project_diag_down=1u<<id;
+            else if(kind==2u && id<BR_DIAG_PANEL_BUTTONS && value==0u)br_project_diag_up=1u<<id;
             else if(kind==3u && id<2u && value<=32u && es.mode) {
                 if(id==0u)br_project_diag_knob1=(int32_t)value-16;
                 else br_project_diag_knob2=(int32_t)value-16;
@@ -1769,6 +1858,8 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
 #else
         return 0;
 #endif
+#endif
+#if FM1_DEVELOPMENT_DIAGNOSTICS
     } else if (cmd == 0x9Eu && (!n || (n == 6u && body &&
                body[0] == 'B' && body[1] == 'R' && body[2] == 1u))) {
 #if defined(FM1_DEVICE)
@@ -1793,7 +1884,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
     } else if (cmd == 0xb4u && n == 4u && body &&
                body[0] == 'B' && body[1] == 'R' && body[2] == 1u && body[3] <= 1u) {
 #if (defined(FM1_DEVICE) || defined(BR_DIAGNOSTIC_TEST)) && \
-    defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+    defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
         uint32_t irq, accepted = 0u, held = 0u;
         if (!br_foreground_mutation_begin(&irq)) return 0;
         /* Check the scanner and the foreground's held-key/route state under
@@ -1825,7 +1916,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
 #if FM1_DEVELOPMENT_DIAGNOSTICS
     } else if (cmd == 0xb3u && !n) {
         uint32_t words[BR_CLOCK_DIAG_WORDS] = {2u, 0u};
-#if defined(BR_MIDI_CLOCK_EXPERIMENT) && BR_MIDI_CLOCK_EXPERIMENT
+#if defined(BR_MIDI_CLOCK) && BR_MIDI_CLOCK
         uint32_t irq = br_foreground_irq_save();
         br_engine_clock_diag_snapshot(words);
         br_foreground_irq_restore(irq);
@@ -1834,13 +1925,21 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
             br_diagnostic_word(reply + 4u * i, words[i]);
         *reply_n = BR_CLOCK_DIAG_WORDS * 4u;
 #endif
-#if defined(BR_SPLIT_AUDIO) && defined(BR_ADAPTIVE_POLY) && BR_ADAPTIVE_POLY && defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
+#if defined(BR_SPLIT_AUDIO) && defined(BR_ADAPTIVE_POLY) && BR_ADAPTIVE_POLY
     } else if (cmd == 0xbau && !n) {   /* read-only polyphony capacity and active voices */
         uint32_t words[4], irq = br_foreground_irq_save();
         br_poly_capacity_snapshot(words);
         br_foreground_irq_restore(irq);
         for (i = 0u; i < 4u; ++i) br_diagnostic_word(reply + 4u * i, words[i]);
         *reply_n = 16u;
+#endif
+#if BR_CHORD_VOICE && defined(BR_SPLIT_AUDIO)
+    } else if (cmd == 0xbeu && !n) {   /* read-only chord voices (instrument_audio.c br_chord_voice_snapshot) */
+        uint32_t words[BR_CHORD_DIAG_WORDS], irq = br_foreground_irq_save();
+        br_chord_voice_snapshot(words);
+        br_foreground_irq_restore(irq);
+        for (i = 0u; i < BR_CHORD_DIAG_WORDS; ++i) br_diagnostic_word(reply + 4u * i, words[i]);
+        *reply_n = 4u * BR_CHORD_DIAG_WORDS;
 #endif
     } else if (cmd == 0xb2u && !n) {   /* late drops: read-only, every build level */
         /* Schema 3 preserves the schema-2 words and appends contained-fault
@@ -1868,7 +1967,7 @@ static int fm1_app_command(uint32_t cmd, const uint8_t *body, uint32_t n,
             (fm1_cpu1_worker_uncontained_fault_get() != 0u) << 1 |
             (fm1_cpu1_worker_contained() != 0u) << 2 | (uint32_t)(br_cpu1_lost != 0u) << 3 |
             (br_diagnostic_restore_in_progress != 0u) << 4 |
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
             (fm1_cpu1_worker_project_fence_held() != 0u) << 5 |
 #endif
             (br_diagnostic_muted != 0u) << 6;

@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Generate firmware/src/james_font_hd.h: anti-aliased glyphs for the HD UI.
 
-    python3 tools/gen_hd_font.py                  # default build: 2 bits/pixel, scales 1 and 2
+    python3 tools/gen_hd_font.py                  # default build: 2 bits/pixel, scales 1 and 2, plus the SMK-only chord faces 3 and 5
     python3 tools/gen_hd_font.py --bpp 4          # 4-bit coverage (about +1.9 KB, barely visible)
-    python3 tools/gen_hd_font.py --scale3 "0123456789%./-:+ "   # scale 3 too (unused by the UI today)
+    python3 tools/gen_hd_font.py --scale3 "0123456789%./-:+ "   # another scale 3 set (default: the chord view's)
+    python3 tools/gen_hd_font.py --scale5 "ABCDEFG#mdisuM+5"    # scale 5 (40 px); this is the default
+    python3 tools/gen_hd_font.py --scale3 "" --scale5 ""      # no chord-view faces at all
     python3 tools/gen_hd_font.py --check          # is firmware/src/james_font_hd.h up to date?
     python3 tools/gen_hd_font.py --preview out.png  # also write a quick specimen
 
@@ -12,18 +14,18 @@ The glyphs are rasterised from Chakra Petch SemiBold (SIL Open Font License
 1.1, see docs/legal/HD-FONT-NOTICE.md; the font file and its OFL.txt are in
 tools/fonts/chakrapetch/) by a small exact-coverage rasteriser in this
 file, with no font hinting from the font itself. Instead every glyph is fitted
-to the pixel font's metrics (james_font.h) and to the pixel grid:
+to the text cell metrics (james_font.h) and to the pixel grid:
 
-  * the glyph is never wider than the pixel glyph's ink box,
+  * the glyph is never wider than its cell,
     james_font_width(ch) * scale, and sits in the same 8 * scale rows (cap
-    height 7 * scale, baseline under row 7 * scale - 1, as the pixel font);
+    height 7 * scale, baseline under row 7 * scale - 1);
   * a glyph wider than its box is squeezed horizontally, never stretched
     (except parentheses, which fill their box); W may bleed one pixel into
     each side gap at scale 2 and up (--bleed; its open diagonals keep the
     narrower gaps from reading as a collision, where M's stems would not);
   * spacing is proportional: the ink starts at the left of the cell and each
     glyph advances by its own whole-pixel ink width plus one gap of `scale`
-    pixels (the pixel font's gap), never more than the pixel font's advance
+    pixels, never more than the cell advance
     (james_font_width(ch) + 1) * scale, so no string gets wider;
   * digits stay tabular: 0-9 share one advance (the widest digit plus the
     gap) and each is centred in it, so changing values do not jitter; the
@@ -37,7 +39,7 @@ to the pixel font's metrics (james_font.h) and to the pixel grid:
     and 9); for Chakra Petch, which has no such alternates, two synthetic
     marks drawn into the outline: a foot under 1 as wide as 0 (so 1 fills
     the tabular cell and differs from I) and a dot in 0 (so 0 differs from
-    O), the forms the pixel font has too;
+    O);
   * a light auto-hinter snaps the baseline, cap height, x-height, overshoots
     and every detected vertical and horizontal stem (straight or round) to
     whole pixels (every stem near the face's standard stem gets the same
@@ -64,16 +66,22 @@ from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parents[1]
 FONT_DIR = ROOT / 'tools/fonts'
-DEFAULT_FONT = {s: 'chakrapetch/ChakraPetch-SemiBold.ttf' for s in (1, 2, 3)}
+DEFAULT_FONT = {s: 'chakrapetch/ChakraPetch-SemiBold.ttf' for s in (1, 2, 3, 5)}
+SCALES = (1, 2, 3, 5)           # scales 3 and 5 are the chord-view faces (SMK only, see emit)
 
 # Characters the UI draws at each scale (from a log of every string drawn by
 # the host build across all pages, presets and boot screens), plus the few
-# symbols the pixel font has a form for.  Characters left out fall back to
-# the pixel glyph, drawn hard-edged, so nothing ever disappears.
+# symbols the former pixel font had a form for.  Scale 2 holds everything
+# scale 1 does.  A character left out is drawn as a hollow box (gfx_hd_text.h).
 CHARS = {
-    1: " !\"%'()*+,-./0123456789:;<=>?#ABCDEFGHIJKLMNOPQRSTUVWXYZ_d",
-    2: " !%()+-./0123456789:?ABCDEFGHIJKLMNOPQRSTUVWXYZ_",
-    3: "",
+    1: " !\"%'()*+,-./0123456789:;<=>?#ABCDEFGHIJKLMNOPQRSTUVWXYZ_d[]",
+    2: " !%()+-./0123456789:?ABCDEFGHIJKLMNOPQRSTUVWXYZ_\"#'*,;<=>d[]",
+    # The chord view's faces (compiled into SMK-37 builds only, see emit): scale 3 for
+    # extension text and small headings (smk_chord_name's JAZZ / WTF / add4 / m7, "CHORD OFF", and the
+    # chord names themselves when a name + extension group is too wide for scale 5),
+    # scale 5 for the chord names themselves (root, # and the quality suffixes).
+    3: " 0123456789+/#.-ABCDEFGHJMORTWZadimsu",
+    5: "ABCDEFG#mdisuM+5",
 }
 # Per-face glyph forms, keyed by typographic family name (name ID 16, else 1).
 #   alternates: character -> glyph name in that font (skipped if the font lacks it)
@@ -95,24 +103,15 @@ KERN_PAIRS = ('AT AV AW AY AC FA LO LT LY LW OA OT PA RT RU RO RY TA TC TO TS T:
 FILL_BOX = '()'
 
 
-# ---------------------------------------------------------------- pixel font
+# ---------------------------------------------------------------- cell metrics
 
 def pixel_font_widths():
-    """james_font_width() for 0..127, read from firmware/src/james_font.h."""
+    """james_font_width() for 0..127: the cell table in firmware/src/james_font.h."""
     src = (ROOT / 'firmware/src/james_font.h').read_text()
-    table = re.findall(r'\{(\d+),\{[^}]*\}\}, /\* U\+00([0-9A-F]{2})', src)
-    widths = {}
-    for w, code in table:
-        widths[int(code, 16)] = int(w)
-    out = {}
-    for ch in range(128):
-        if ch == 32:
-            out[ch] = 3
-        elif 32 <= ch <= 126 and widths.get(ch, 0):
-            out[ch] = widths[ch]
-        else:
-            out[ch] = 5          # '#', '/', '<', '>', '_' forms and the missing box
-    return out
+    body = re.search(r'james_font_cell\[95\] = \{(.*?)\};', src, re.S).group(1)
+    cells = [int(v) for v in re.findall(r'\d+', re.sub(r'/\*.*?\*/', '', body))]
+    assert len(cells) == 95
+    return {ch: cells[ch - 32] if 32 <= ch <= 126 else 5 for ch in range(128)}
 
 
 # ---------------------------------------------------------------- outlines
@@ -525,7 +524,7 @@ def build(opts):
     faces = {}
     glyphs = {}
     adv = {}
-    for s in (1, 2, 3):
+    for s in SCALES:
         chars = opts.chars[s]
         if not chars: continue
         if opts.font[s] not in faces:
@@ -607,7 +606,7 @@ def emit(opts, glyphs, faces, widths, adv, kern):
     lines.append('/* SPDX-License-Identifier: OFL-1.1 */')
     lines.append('/* GENERATED by tools/gen_hd_font.py - do not edit.')
     lines.append(' * Anti-aliased glyph coverage for the HD UI, rasterised from')
-    for f in sorted(set(opts.font[s] for s in (1, 2, 3) if opts.chars[s])):
+    for f in sorted(set(opts.font[s] for s in SCALES if opts.chars[s])):
         fc = faces[f]
         lines.append(' *   %s, %s' % (fc.name_record(4), fc.name_record(5)))
     lines.append(' *   %s.' % face.name_record(0))
@@ -615,18 +614,24 @@ def emit(opts, glyphs, faces, widths, adv, kern):
     lines.append(' * Options: %s */' % opts.cmdline)
     lines.append('#pragma once')
     lines.append('#include <stdint.h>')
+    if any(opts.chars[s] for s in (3, 5)):
+        lines.append('#include "../product.h"')
+        lines.append('/* The scale 3 and scale 5 faces (the chord view) are compiled into SMK-37 builds only. */')
+        lines.append('#define JAMES_FONT_HD_CHORD_FACES BR_PRODUCT_SMK37')
     lines.append('#define JAMES_FONT_HD_BPP %du' % bpp)
     lines.append('/* One glyph: coverage rows, top to bottom, %d bits a pixel, first pixel in' % bpp)
     lines.append(' * the low bits, packed continuously; x/y are the box origin in the cell.')
     lines.append(' * james_hd_adv_sN[i] is glyph i\'s advance in pixels (ink width plus a gap of')
-    lines.append(' * N pixels, never more than the pixel font\'s (width + 1) * N; digits tabular). */')
+    lines.append(' * N pixels, never more than the cell advance (width + 1) * N; digits tabular). */')
     lines.append('typedef struct { uint16_t off; int8_t x; uint8_t y, w, h; } james_hd_glyph_t;')
     stats = {}
-    for s in (1, 2, 3):
+    for s in SCALES:
         chars = opts.chars[s]
         if not chars:
             lines.append('#define JAMES_FONT_HD_HAS_S%d 0' % s)
             continue
+        if s >= 3:
+            lines.append('#if JAMES_FONT_HD_CHORD_FACES')
         lines.append('#define JAMES_FONT_HD_HAS_S%d 1' % s)
         data, hdr, index = [], [], [0] * 95
         order = sorted(set(chars), key=ord)
@@ -657,6 +662,10 @@ def emit(opts, glyphs, faces, widths, adv, kern):
         for i in range(0, len(data), 24):
             lines.append('    ' + ','.join('0x%02X' % v for v in data[i:i + 24]) + ',')
         lines.append('};')
+        if s >= 3:
+            lines.append('#else')
+            lines.append('#define JAMES_FONT_HD_HAS_S%d 0' % s)
+            lines.append('#endif')
         stats[s] = (len(order), 95, len(hdr) * 7, len(data))
     lines.append('/* Pair kerning: tighten the pair {left, right} by (k & 15) pixels at scale 1')
     lines.append(' * and (k >> 4) at scale 2 (never at scale 3). Sorted; no pair has a digit. */')
@@ -685,7 +694,7 @@ def preview(opts, glyphs, adv, kern, path, strings):
     bpp = opts.bpp
     top = (1 << bpp) - 1
     rows = []
-    for s in (1, 2, 3):
+    for s in SCALES:
         if not opts.chars[s]: continue
         for text in strings:
             kd = {(a, b): (k1, k2)[s - 1] if s < 3 else 0 for a, b, k1, k2 in kern}
@@ -725,14 +734,16 @@ def parse_args(argv=None):
     ap.add_argument('--font3', default=DEFAULT_FONT[3])
     ap.add_argument('--chars1', default=CHARS[1])
     ap.add_argument('--chars2', default=CHARS[2])
-    ap.add_argument('--scale3', default=CHARS[3], help='characters to generate at scale 3 (default none: the UI never uses it)')
+    ap.add_argument('--scale3', default=CHARS[3], help='characters to generate at scale 3 (default: the SMK chord view set)')
+    ap.add_argument('--scale5', default=CHARS[5], help='characters to generate at scale 5 (40 px tall; the chord names)')
+    ap.add_argument('--font5', default=DEFAULT_FONT[5])
     ap.add_argument('--gamma', type=float, default=0.8, help='coverage exponent (<1 is bolder)')
     ap.add_argument('--stem-round', type=float, default=0.5, help='0.5 rounds stems to nearest; higher favours thicker')
     ap.add_argument('--vstem-scale', type=float, default=0.85,
                     help='standard vertical stem in px = stem * cap scale * this (squeezed faces are ~0.85)')
     ap.add_argument('--hstem-scale', type=float, default=1.0)
     ap.add_argument('--bleed', dest='bleed_chars', default='W=1',
-                    help='extra ink width per character, in pixel-font pixels, split evenly into the gaps')
+                    help='extra ink width per character, in scale 1 pixels, split evenly into the gaps')
     ap.add_argument('--kern', default=KERN_PAIRS, help='pairs to consider for kerning, space separated ("" for none)')
     ap.add_argument('--kern-strength', type=float, default=0.5, help='share of the excess space a kerned pair loses')
     ap.add_argument('--alt', default='', help='extra alternates on top of the face\'s own (FACE_FORMS), e.g. 6=six.ss01')
@@ -743,13 +754,13 @@ def parse_args(argv=None):
     for item in filter(None, o.alt.split(',')):
         k, v = item.split('=', 1)
         o.alternates[k] = v
-    o.font = {1: o.font1, 2: o.font2, 3: o.font3}
-    o.chars = {1: o.chars1, 2: o.chars2, 3: o.scale3}
+    o.font = {1: o.font1, 2: o.font2, 3: o.font3, 5: o.font5}
+    o.chars = {1: o.chars1, 2: o.chars2, 3: o.scale3, 5: o.scale5}
     o.bleed = {}
     for item in filter(None, o.bleed_chars.split(',')):
         k, v = item.split('=', 1)
         o.bleed[k] = float(v)
-    o.cmdline = ' '.join(['--bpp', str(o.bpp)] + (['--scale3', o.scale3] if o.scale3 else []) +
+    o.cmdline = ' '.join(['--bpp', str(o.bpp)] + ([] if o.scale3 == CHARS[3] else ['--scale3', '"%s"' % o.scale3]) + ([] if o.scale5 == CHARS[5] else ['--scale5', '"%s"' % o.scale5]) +
                          ([] if o.gamma == 0.8 else ['--gamma', str(o.gamma)]) +
                          ([] if not o.alt else ['--alt', o.alt]) +
                          ([] if o.kern == KERN_PAIRS else ['--kern', repr(o.kern)]) +

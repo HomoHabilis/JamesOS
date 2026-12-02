@@ -24,8 +24,8 @@ import host_target
 host_target.activate(host_target.target())
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / ('docs/SESSION-V20-MODEL.md' if '-DBR_MODEL_MOD_EXPERIMENT=1' in
-              os.environ.get('BR_HOST_EXTRA_DEFINES', '').split() else 'docs/SESSION-V20.md')
+DOC = ROOT / ('docs/SESSION-V22-MODEL.md' if '-DBR_MODEL_MOD=1' in
+              os.environ.get('BR_HOST_EXTRA_DEFINES', '').split() else 'docs/SESSION-V22.md')
 FLAGS = ['-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-Ifirmware/src']
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-fno-omit-frame-pointer']
 DEVICE_TU = r'''

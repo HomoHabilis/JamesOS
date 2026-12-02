@@ -24,7 +24,7 @@ int main(void) { puts("SMK fader link: SMK-37 Pro only (compiled out)"); return 
 static uint32_t held_now;
 #ifndef SMK_LINK_BASE
 static uint8_t held_back, late;           /* smk37_panel.c smk_scale_held_back, smk_scale_late */
-static smk_chord_t chord;
+static smk_link_chord_t chord;
 #endif
 static int tracing;
 
@@ -139,13 +139,13 @@ static void chord_checks(void)
     static snap_t a[4096];
     uint32_t n;
     {   /* the bare state machine: both down at 1000, still down at 1799 / 1800 / 5000 */
-        smk_chord_t c = {0};
-        assert(smk_chord_step(&c, 0u, 1u, 1u, 1u, 1000u) == 0u && c.state == SMK_CHORD_PENDING && c.undo);
-        assert(smk_chord_step(&c, 0u, 0u, 1u, 1u, 1799u) == 0u);
-        assert(smk_chord_step(&c, 0u, 0u, 1u, 1u, 1800u) == (SMK_CHORD_TOGGLE | SMK_CHORD_REPEAT_UNDO));
-        assert(smk_chord_step(&c, 0u, 1u, 1u, 1u, 5000u) == 0u && smk_chord_step(&c, 1u, 0u, 1u, 1u, 5001u) == 0u);
-        assert(smk_chord_step(&c, 0u, 0u, 0u, 0u, 5002u) == 0u && c.state == SMK_CHORD_IDLE);
-        assert(smk_chord_step(&c, 1u, 0u, 1u, 0u, 6000u) == SMK_CHORD_REPEAT_PRESS);   /* alone: at once */
+        smk_link_chord_t c = {0};
+        assert(smk_link_chord_step(&c, 0u, 1u, 1u, 1u, 1000u) == 0u && c.state == SMK_CHORD_PENDING && c.undo);
+        assert(smk_link_chord_step(&c, 0u, 0u, 1u, 1u, 1799u) == 0u);
+        assert(smk_link_chord_step(&c, 0u, 0u, 1u, 1u, 1800u) == (SMK_CHORD_TOGGLE | SMK_CHORD_REPEAT_UNDO));
+        assert(smk_link_chord_step(&c, 0u, 1u, 1u, 1u, 5000u) == 0u && smk_link_chord_step(&c, 1u, 0u, 1u, 1u, 5001u) == 0u);
+        assert(smk_link_chord_step(&c, 0u, 0u, 0u, 0u, 5002u) == 0u && c.state == SMK_CHORD_IDLE);
+        assert(smk_link_chord_step(&c, 1u, 0u, 1u, 0u, 6000u) == SMK_CHORD_REPEAT_PRESS);   /* alone: at once */
     }
     /* Alone, each button acts at once as before: NOTE REPEAT opens the punch page while held, SCALE the
      * LFO page on press. Both acts are at the same tick as 15d49c3 (the --trace comparison). */

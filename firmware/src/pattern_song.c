@@ -55,6 +55,7 @@ int fm1_arr_insert(fm1_pattern_song *s, unsigned at, unsigned pattern, unsigned 
     if (n >= FM1_SONG_ENTRIES) return FM1_ARR_FULL;
     if (at > n || pattern >= FM1_PATTERN_COUNT || !bars || bars > FM1_SONG_MAX_BARS) return FM1_ARR_RANGE;
     memmove(&s->entry[at + 1u], &s->entry[at], (n - at) * sizeof s->entry[0]);
+    memset(&s->entry[at], 0, sizeof s->entry[at]);
     s->entry[at].pattern = pattern; s->entry[at].bars = bars;
     s->song_length = (uint8_t)(n + 1u);
     /* At a loop's first position the block goes before the loop; strictly
@@ -78,7 +79,7 @@ int fm1_arr_remove(fm1_pattern_song *s, unsigned at)
     l = fm1_arr_loop_of(s, at);
     keep_pass = l >= 0 && s->loop[l].last != at;
     memmove(&s->entry[at], &s->entry[at + 1u], (n - 1u - at) * sizeof s->entry[0]);
-    s->entry[n - 1u].pattern = 0u; s->entry[n - 1u].bars = 0u;
+    memset(&s->entry[n - 1u], 0, sizeof s->entry[0]);
     s->song_length = --n;
     if (at == s->song_position) {
         /* The playing block is gone: finish this bar, then enter the next
@@ -116,6 +117,27 @@ int fm1_arr_set_bars(fm1_pattern_song *s, unsigned at, unsigned bars)
     /* Shortened under the playhead: it is now in the block's last bar. */
     if (at == s->song_position && !s->pre && s->bars_elapsed >= bars) s->bars_elapsed = (uint8_t)(bars - 1u);
     return changed(s);
+}
+
+static uint8_t *block_field(fm1_song_entry *e, unsigned field)
+{
+    return field == FM1_ARR_MUTE ? &e->mute : field == FM1_ARR_FILL ? &e->fill :
+           field == FM1_ARR_SONG_A ? &e->song_a : &e->song_b;
+}
+
+int fm1_arr_set_block(fm1_pattern_song *s, unsigned at, unsigned field, unsigned value)
+{
+    static const uint8_t max[FM1_ARR_FIELDS] = {FM1_SONG_MUTE_MASK, FM1_SONG_FILL_MAX, FM1_SONG_VALUE_MAX, FM1_SONG_VALUE_MAX};
+    if (!s->song_length) return FM1_ARR_EMPTY;
+    if (at >= s->song_length || field >= FM1_ARR_FIELDS || value > max[field]) return FM1_ARR_RANGE;
+    *block_field(&s->entry[at], field) = (uint8_t)value;
+    return changed(s);
+}
+
+unsigned fm1_arr_get_block(const fm1_pattern_song *s, unsigned at, unsigned field)
+{
+    if (at >= s->song_length || field >= FM1_ARR_FIELDS) return 0u;
+    return *block_field((fm1_song_entry *)&s->entry[at], field);
 }
 
 int fm1_arr_clear(fm1_pattern_song *s)
@@ -245,6 +267,35 @@ int fm1_arr_bar(fm1_pattern_song *s)
     return 1;
 }
 
+static void state_at(const fm1_pattern_song *s, unsigned block, unsigned bar, fm1_song_state *out)
+{
+    const fm1_song_entry *e = &s->entry[block];
+    unsigned span = e->fill ? 1u << (e->fill - 1u) : 0u;   /* 1, 2 or 4 bars */
+    out->mute = e->mute; out->song_a = e->song_a; out->song_b = e->song_b;
+    out->fill = (uint8_t)(span && bar + span >= e->bars);
+}
+
+void fm1_arr_state_now(const fm1_pattern_song *s, fm1_song_state *out)
+{
+    memset(out, 0, sizeof *out);
+    if (s->song_enabled && !s->pre && s->song_position < s->song_length)
+        state_at(s, s->song_position, s->bars_elapsed, out);
+}
+
+void fm1_arr_state_next(const fm1_pattern_song *s, fm1_song_state *out)
+{
+    uint8_t pos = s->song_position, pass;
+    memset(out, 0, sizeof *out);
+    if (!s->song_enabled || !s->song_length) return;
+    if (!s->pre && pos < s->song_length && s->bars_elapsed + 1u < s->entry[pos].bars) {
+        state_at(s, pos, s->bars_elapsed + 1u, out);
+        return;
+    }
+    pos = follow(s, &pass);
+    if (pos != 255u) state_at(s, pos, 0u, out);
+    else out->end = 1u;
+}
+
 uint8_t fm1_arr_next_pattern(const fm1_pattern_song *s)
 {
     uint8_t pos = s->song_position, pass;
@@ -255,9 +306,9 @@ uint8_t fm1_arr_next_pattern(const fm1_pattern_song *s)
     return pos == 255u ? FM1_PATTERN_NONE : s->entry[pos].pattern;
 }
 
-void fm1_arr_pack(const fm1_pattern_song *s, uint8_t out[FM1_SONG_RECORD_BYTES])
+void fm1_arr_pack_v6(const fm1_pattern_song *s, uint8_t out[FM1_SONG_RECORD_V6_BYTES])
 {
-    memset(out, 0, FM1_SONG_RECORD_BYTES);
+    memset(out, 0, FM1_SONG_RECORD_V6_BYTES);
     out[0] = s->song_length;
     out[1] = (uint8_t)(s->mode | s->end << 1);
     out[2] = s->loop_count;
@@ -266,23 +317,73 @@ void fm1_arr_pack(const fm1_pattern_song *s, uint8_t out[FM1_SONG_RECORD_BYTES])
         out[16u + i] = (uint8_t)(s->entry[i].pattern | (s->entry[i].bars - 1u) << 4);
 }
 
-int fm1_arr_unpack(fm1_pattern_song *s, const uint8_t in[FM1_SONG_RECORD_BYTES])
+void fm1_arr_pack(const fm1_pattern_song *s, uint8_t out[FM1_SONG_RECORD_BYTES])
 {
-    /* Rebuild through the editing rules (range, overlap, limits), then demand
-     * the canonical bytes back: unused bytes zero, loops sorted, flags known. */
-    fm1_pattern_song t = *s;
-    uint8_t again[FM1_SONG_RECORD_BYTES];
+    fm1_arr_pack_v6(s, out);
+    memset(out + FM1_SONG_RECORD_V6_BYTES, 0, FM1_SONG_RECORD_BYTES - FM1_SONG_RECORD_V6_BYTES);
+    for (unsigned i = 0; i < s->song_length; ++i) {
+        const fm1_song_entry *e = &s->entry[i];
+        uint8_t *x = out + FM1_SONG_RECORD_V6_BYTES + 3u * i;
+        x[0] = e->mute;
+        x[1] = (uint8_t)(e->song_a | (e->fill & 1u) << 7);
+        x[2] = (uint8_t)(e->song_b | (e->fill >> 1) << 7);
+    }
+}
+
+/* Blocks, loops, mode and end from the first 80 bytes, through the editing rules (range,
+ * overlap, limits); then the canonical bytes are demanded back: unused bytes zero, loops
+ * sorted, flags known. Block settings are left zero. */
+static int rebuild(fm1_pattern_song *t, const uint8_t *in)
+{
+    uint8_t again[FM1_SONG_RECORD_V6_BYTES];
     unsigned i, n = in[0];
-    fm1_arr_clear(&t);
-    t.mode = in[1] & 1u; t.end = (in[1] >> 1) & 1u;
+    fm1_arr_clear(t);
+    t->mode = in[1] & 1u; t->end = (in[1] >> 1) & 1u;
     for (i = 0; i < n && i < FM1_SONG_ENTRIES; ++i)
-        if (fm1_arr_insert(&t, i, in[16u + i] & 15u, (in[16u + i] >> 4) + 1u) != FM1_ARR_OK) return 0;
+        if (fm1_arr_insert(t, i, in[16u + i] & 15u, (in[16u + i] >> 4) + 1u) != FM1_ARR_OK) return 0;
     for (i = 0; i < in[2] && i < FM1_SONG_LOOPS; ++i) {
         const uint8_t *p = in + 4u + i * 3u;
-        if (p[2] < FM1_SONG_MIN_REPEATS || fm1_arr_loop_set(&t, p[0], p[1], p[2]) != FM1_ARR_OK) return 0;
+        if (p[2] < FM1_SONG_MIN_REPEATS || fm1_arr_loop_set(t, p[0], p[1], p[2]) != FM1_ARR_OK) return 0;
     }
-    fm1_arr_pack(&t, again);
-    if (memcmp(again, in, FM1_SONG_RECORD_BYTES)) return 0;
+    fm1_arr_pack_v6(t, again);
+    return !memcmp(again, in, sizeof again);
+}
+
+int fm1_arr_unpack(fm1_pattern_song *s, const uint8_t in[FM1_SONG_RECORD_BYTES])
+{
+    fm1_pattern_song t = *s;
+    unsigned i;
+    if (!rebuild(&t, in)) return 0;
+    for (i = 0; i < FM1_SONG_ENTRIES; ++i) {
+        const uint8_t *x = in + FM1_SONG_RECORD_V6_BYTES + 3u * i;
+        if (i >= t.song_length) { if (x[0] | x[1] | x[2]) return 0; continue; }
+        if (x[0] > FM1_SONG_MUTE_MASK) return 0;
+        t.entry[i].mute = x[0];
+        t.entry[i].fill = (uint8_t)((x[1] >> 7) | (x[2] >> 7) << 1);
+        t.entry[i].song_a = x[1] & 127u; t.entry[i].song_b = x[2] & 127u;
+    }
+    t.song_position = 0u;
+    *s = t;
+    return 1;
+}
+
+int fm1_arr_unpack_v6(fm1_pattern_song *s, const uint8_t in[FM1_SONG_RECORD_V6_BYTES])
+{
+    fm1_pattern_song t = *s;
+    if (!rebuild(&t, in)) return 0;
+    t.song_position = 0u;
+    *s = t;
+    return 1;
+}
+
+int fm1_arr_unpack_v6_keep(fm1_pattern_song *s, const uint8_t in[FM1_SONG_RECORD_V6_BYTES])
+{
+    fm1_pattern_song t = *s;
+    if (!rebuild(&t, in)) return 0;
+    for (unsigned i = 0; i < t.song_length && i < s->song_length; ++i) {
+        t.entry[i].mute = s->entry[i].mute; t.entry[i].fill = s->entry[i].fill;
+        t.entry[i].song_a = s->entry[i].song_a; t.entry[i].song_b = s->entry[i].song_b;
+    }
     t.song_position = 0u;
     *s = t;
     return 1;

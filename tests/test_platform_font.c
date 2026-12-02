@@ -15,34 +15,26 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 }
 #include "../firmware/src/gfx.c"
 
-static int width(const char *s, uint32_t scale)
-{
-    int n = 0;
-    for (; *s; ++s) n += (int)((james_font_width((uint8_t)*s)+1u)*scale);
-    return n;
-}
 static void check(const char *s, uint32_t scale,
                   uint32_t box, int align)
 {
-    uint16_t expected[240u * 40u] = {0};
-    int x = align == 1 ? ((int)box-width(s,scale))/2 :
-            align == 2 ? (int)box-width(s,scale) : 0;
-    const char *p;
-    uint32_t row, col, dx, dy, i;
-    assert(width(s,scale) <= (int)box);
-    for (p=s; *p; ++p) {
-        uint32_t w=james_font_width((uint8_t)*p);
-        for (row=0; row<8u; ++row) for (col=0; col<w; ++col)
-            if (james_font_row((uint8_t)*p,row) & (1u << (w-1u-col)))
-                for (dy=0; dy<scale; ++dy) for (dx=0; dx<scale; ++dx)
-                    expected[(row*scale+dy)*box+(uint32_t)x+col*scale+dx]=swap16(C_WHITE);
-        x+=(int)((w+1u)*scale);
-    }
-    cv_oy=-13;
+    static uint16_t expected[240u * 40u];
+    const int w = hd_text_width_scaled(s, (int32_t)scale);
+    const int x = align == 1 ? ((int)box-w)/2 : align == 2 ? (int)box-w : 0;
+    uint32_t i, ink = 0;
+    assert(w <= (int)box);
+    /* The reference: the interface's own text call on a black canvas of the box's size. */
+    cv_begin(box, 8u*scale, C_BLACK);
+    cv_oy=0; cv_ox=0;
+    hd_text(x, 0, s, C_WHITE, (int32_t)scale);
+    for (i=0; i<box*8u*scale; ++i) { expected[i]=cv_px[i]; ink += cv_px[i] != 0u; }
+    assert(ink);
+    cv_oy=-13; cv_ox=7;
     draw_text_box(0, 20, box, scale, s, C_WHITE, align);
-    assert(cv_oy == -13 && captured_x == 0u && captured_y == 20u);
+    assert(cv_oy == -13 && cv_ox == 7 && captured_x == 0u && captured_y == 20u);
     assert(captured_w == box && captured_h == 8u*scale);
     for (i=0; i<box*captured_h; ++i) assert(captured[i] == expected[i]);
+    for (; *s; ++s) assert(hd_text_index((uint8_t)*s, (int32_t)scale) || *s == ' ');   /* no missing-glyph box */
 }
 int main(void)
 {
@@ -55,8 +47,10 @@ int main(void)
         check(strings[i], 2u, i >= 15u ? 220u : 240u, i >= 15u ? 0 : 1);
     check("JAMESOS USB RESCUE", 2u, 240u, 1);
     check("JAMESOS CRASH", 2u, 240u, 1);
-    check("Qg", 4u, 240u, 2);
-    assert(blits == sizeof strings/sizeof strings[0]+3u && syncs == 2u*blits);
-    puts("PASS: update, rescue and crash text fits and matches the shared font");
+    check("396 MHZ START CHECK FAILED", 1u, 240u, 1);
+    check("S01 E00 T00 W00 R00/00 C01", 1u, 240u, 2);
+    check("CLOCK ALREADY SET", 2u, 240u, 1);
+    assert(blits == sizeof strings/sizeof strings[0]+5u && syncs == 3u*blits   /* cv_begin and the blit, plus the reference's cv_begin */);
+    puts("PASS: update, rescue and crash text fits and is the interface's own text");
     return 0;
 }

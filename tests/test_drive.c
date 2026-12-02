@@ -254,7 +254,6 @@ int main(void)
         assert(difference > 1000);
     }
     br_part_pending[0].drive_bias = 0;
-#if BR_FX_DELAY_RATE2
     /* Delay tone works on all four delay engines, including multitap and glitch. */
     for (uint32_t engine = 0; engine < BR_DELAY_COUNT; ++engine) {
         static int32_t reference[8192]; br_fx_controls_t controls;
@@ -275,7 +274,6 @@ int main(void)
         }
     }
     br_part_pending[0].delay_tone = 127;
-#endif
     /* Modulation feedback changes the wet output for every engine, including the phaser. */
     for (uint32_t engine = 0; engine < BR_MOD_COUNT; ++engine) {
         static int32_t reference[8192];
@@ -297,7 +295,6 @@ int main(void)
         }
     }
     br_part_pending[0].mod_feedback = 0;
-#if BR_FX_BLOCK_STAGE_PIPELINE && BR_FX_BLOCK_STAGE_SPECIALIZE_MOD
     /* The device's block-optimized path must respond too. */
     for (uint32_t engine = 0; engine < BR_MOD_COUNT; ++engine) {
         static int32_t reference[8192], block_in[N], block_out[N];
@@ -318,7 +315,6 @@ int main(void)
         }
     }
     br_part_pending[0].mod_feedback = 0;
-#endif
     /* Saved and restored: mode, gain, tone, bias and send survive a session round trip. */
     {
         br_session_t saved;

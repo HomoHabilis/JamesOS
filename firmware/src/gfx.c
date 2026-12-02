@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
-#include "james_font.h"
 /* Small-canvas renderer (no full framebuffer). Draw text/lines into
  * an off-screen strip, then blit it in one DMA transfer. Pixels are stored
  * byte-swapped (the panel takes RGB565 big-endian). */
@@ -132,14 +131,14 @@ static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
     }
 }
 
-/* one-shot: text in a box, cleared to black, blitted */
+#include "gfx_hd.h"
+#include "gfx_hd_text.h"
+
+/* one-shot: text in a box, cleared to black, blitted; the interface's own letterforms (gfx_hd_text.h) */
 static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, uint32_t scale, const char *s,
                           uint16_t c, int align)
 {
-    int32_t tw = 0, tx = 0, saved_oy = cv_oy;
-    const char *p;
-    for (p = s; *p; ++p)
-        tw += (int32_t)((james_font_width((uint8_t)*p) + 1u) * scale);
+    int32_t tw = hd_text_width_scaled(s, (int32_t)scale), tx = 0, saved_oy = cv_oy, saved_ox = cv_ox;
     cv_begin(w, 8u * scale, C_BLACK);
     if (align == 1)
         tx = ((int32_t)w - tw) / 2;
@@ -148,21 +147,10 @@ static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, uint32_t scale, co
     /* One-shot screens may interrupt a strip-based draw. They always use
      * local canvas coordinates, regardless of the interrupted strip offset. */
     cv_oy = 0;
-    for (p = s; *p; ++p) {
-        uint8_t ch = (uint8_t)*p;
-        uint32_t width = james_font_width(ch), row, col;
-        for (row = 0; row < 8u; ++row) {
-            uint32_t bits = james_font_row(ch, row);
-            for (col = 0; col < width; ++col)
-                if (bits & (1u << (width - 1u - col)))
-                    cv_rect(tx + (int32_t)(col * scale), (int32_t)(row * scale),
-                            (int32_t)scale, (int32_t)scale, c);
-        }
-        tx += (int32_t)((width + 1u) * scale);
-    }
+    cv_ox = 0;
+    hd_text(tx, 0, s, c, (int32_t)scale);
     cv_oy = saved_oy;
+    cv_ox = saved_ox;
     cv_blit(x, y);
     lcd_sync();                     /* one-shots (boot, crash, UBOOT, update) finish here */
 }
-
-#include "gfx_hd.h"

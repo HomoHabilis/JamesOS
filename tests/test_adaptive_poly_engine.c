@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Real engine admission, voice allocation and MODEL-route reconfiguration. */
-#define BR_POLY_SCHEDULER_EXPERIMENT 1
 #define main reconstruction_fixture_main
 #include "test_partial_frame_reconstruction.c"
 #undef main

@@ -64,7 +64,8 @@ static int delay(void *p){mock_t *m=p;assert(!m->failed&&m->core&&m->irq&&m->loo
 static int held(void *p){return ((mock_t*)p)->core!=0u;}
 static int masked(void *p){return ((mock_t*)p)->irq!=0u;}
 static uint32_t timeouts(void *p){return ((mock_t*)p)->timeouts;}
-static int eligible(void *p,const fm1_vp_sample_t *s){mock_t *m=p;return m->clock_ok&&fm1_vp_entry_profile_eligible(m->p3,m->rst,s);}
+/* Both products, one rule: the 396 MHz clock profile; the starting register values are not required. */
+static int eligible(void *p,const fm1_vp_sample_t *s){mock_t *m=p;(void)s;return m->clock_ok!=0u;}
 static int timer_ready(void *p){return ((mock_t*)p)->timer_ok!=0u;}
 static fm1_vp_io_t ops(mock_t *m){fm1_vp_io_t io={m,rd,wr,delay,held,masked,timeouts,eligible,hw_or,timer_ready};return io;}
 
@@ -85,17 +86,15 @@ int main(void)
     assert(!fm1_vp_clock_profile_eligible(0x10200u,0x1c1u,7u,0x0940022au,0x075030c4u));
     assert(!fm1_vp_clock_profile_eligible(0x10200u,0x1c1u,7u,0x0940022bu,0x0750310cu));
     for(p=0;p<3;p++) {
-        setup(&m,p); for(i=0;i<11;i++)sample.raw[i]=m.r[fm1_vp_reg(i)];
-        assert(fm1_vp_entry_profile_eligible(m.p3,m.rst,&sample));
-        for(i=0;i<11;i++){sample.raw[i]^=1u;assert(!fm1_vp_entry_profile_eligible(m.p3,m.rst,&sample));sample.raw[i]^=1u;}
-        if(p==0)assert(!fm1_vp_entry_profile_eligible(0x40u,1u,&sample));
-        if(p==1)assert(!fm1_vp_entry_profile_eligible(1u,1u,&sample));
+        setup(&m,p); for(i=0;i<11;i++)sample.raw[i]=m.r[fm1_vp_reg(i)]; (void)sample;
+        /* A starting value never recorded (one bit off in any register, regulator mode still safe)
+         * runs the whole step: each write changes only its own bits and is read back. */
         for(i=0;i<11;i++){
             mock_t changed;
             fm1_vp_io_t changed_io;
             setup(&changed,p);changed.r[fm1_vp_reg(i)]^=1u;changed_io=ops(&changed);
-            assert(fm1_vp_run(&changed_io,0u,&report)==FM1_VP_INELIGIBLE);
-            assert(changed.writes==0u);
+            assert(fm1_vp_run(&changed_io,0u,&report)==FM1_VP_OK);
+            assert(changed.writes==20u&&report.write_count==20u&&changed.loops==3u);
         }
         io=ops(&m);assert(fm1_vp_run(&io,0u,&report)==FM1_VP_OK);
         assert(m.writes==20u&&report.write_count==20u&&m.loops==3u&&!m.timeouts);
@@ -117,12 +116,12 @@ int main(void)
     assert(fm1_vp_run(&io,0u,&report)==FM1_VP_OK&&m.writes==20u);
     assert((report.after.raw[8]&0x3fu)==0x3du);
     setup(&m,0);m.r[0x11u]|=0x80u;io=ops(&m);
-    assert(fm1_vp_run(&io,0u,&report)==FM1_VP_INELIGIBLE&&!m.writes);
+    assert(fm1_vp_run(&io,0u,&report)==FM1_VP_OK&&m.writes==20u);
     setup(&m,0);m.clock_ok=0;io=ops(&m);assert(fm1_vp_run(&io,0,&report)==FM1_VP_INELIGIBLE&&!m.writes);
-    /* Observed after 1503 OTA: warm register values, but a mixed reset tuple.
-     * The existing policy must reject it before changing any supply setting. */
+    /* Observed after 1503 OTA: warm register values, but a mixed reset tuple. The reset tuple is
+     * recorded, not required: at the 396 MHz profile and a safe mode the step runs. */
     setup(&m,2);m.p3=1u;io=ops(&m);
-    assert(fm1_vp_run(&io,0,&report)==FM1_VP_INELIGIBLE && !m.writes);
+    assert(fm1_vp_run(&io,0,&report)==FM1_VP_OK && m.writes==20u);
     setup(&m,0);m.timer_ok=0;io=ops(&m);assert(fm1_vp_run(&io,0,&report)==FM1_VP_WAIT_ERROR&&!m.writes&&!m.loops);
     setup(&m,0);m.r[0]=0x7fu;io=ops(&m);assert(fm1_vp_run(&io,0,&report)==FM1_VP_UNSAFE_MODE&&!m.writes);
     setup(&m,0);m.core=0;io=ops(&m);assert(fm1_vp_run(&io,0,&report)==FM1_VP_CORE_NOT_HELD&&!m.reads);

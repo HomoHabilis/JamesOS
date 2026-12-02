@@ -15,7 +15,7 @@
 #ifndef BR_FX_DELAY_NOTES
 #define BR_FX_DELAY_NOTES 11u                    /* the older list, for --measure */
 #endif
-#define BLK 160u
+#define BLK 256u
 
 static int strict = 1, failures;
 #define CHECK(cond, ...) do { if (!(cond)) { ++failures; if (strict) { \
@@ -84,7 +84,7 @@ static double nominal(uint32_t index, uint32_t bpm)
     return (double)FS * 60.0 * beats / bpm;
 }
 
-static int32_t buf_in[15u * 32000u], buf_wet[15u * 32000u];
+static int32_t buf_in[15u * 44100u], buf_wet[15u * 44100u];
 
 static double centroid(uint32_t from, uint32_t to)
 {
@@ -299,7 +299,10 @@ int main(int argc, char **argv)
         for (t = 0u; t < 4u; ++t) {
             uint32_t shift;
             double latency, nom = nominal(i, tempos[t]), got = measure_time(i, tempos[t], &shift, &latency);
-            double tol = (double)(2u << shift);
+            /* 3 storage steps (was 2). The test ran at 32 kHz until 29 Nov 2026; at the instrument's 44.1 kHz the
+             * longest setting, 1 BAR at 60 BPM (4 s, stored 16:1), measures 39 samples (0.88 ms) long, where 2 steps
+             * allow 32. Every other setting is within 2 steps. */
+            double tol = (double)(3u << shift);
             char text[24] = "";
 #if BR_FX_DELAY_NOTES == 14u
             br_bpm = tempos[t];

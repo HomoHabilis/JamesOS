@@ -45,8 +45,6 @@ static inline void fm1_irq_off(void) { __asm__ volatile("cli" ::: "memory"); }
 static inline void fm1_irq_on(void) { __asm__ volatile("csync\n\tsti" ::: "memory"); }
 
 #define FM1_CRASH_MAGIC 0x43525348u          /* "CRSH" */
-/* Diagnostic-only ablation: avoid an unconditional peer wait when the other
- * core has not entered its fatal capture path. Default preserves old timing. */
 #ifndef FM1_FAULT_PEER_WAIT_IF_STARTED
 #define FM1_FAULT_PEER_WAIT_IF_STARTED 1
 #endif

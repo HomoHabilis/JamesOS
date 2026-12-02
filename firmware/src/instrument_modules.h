@@ -5,8 +5,8 @@
 #include "br_shared_inline.h"
 
 /* Private worktree experiment; normal builds keep the existing destinations. */
-#ifndef BR_MODEL_MOD_EXPERIMENT
-#define BR_MODEL_MOD_EXPERIMENT 0
+#ifndef BR_MODEL_MOD
+#define BR_MODEL_MOD 0
 #endif
 
 #define BR_LFOS 2u
@@ -24,7 +24,7 @@ enum { BR_TARGET_OFF, BR_TARGET_PITCH, BR_TARGET_TIMBRE, BR_TARGET_COLOR, BR_TAR
        BR_TARGET_LFO1_RATE, BR_TARGET_LFO2_RATE, BR_TARGET_KIT_GATE,
        BR_TARGET_PAN, BR_TARGET_DIST_SEND,
        BR_TARGET_ARP_MODE, BR_TARGET_ARP_RATE, BR_TARGET_ARP_OCTAVES, BR_TARGET_ARP_GATE,
-#if BR_MODEL_MOD_EXPERIMENT
+#if BR_MODEL_MOD
        BR_TARGET_MODEL,
 #endif
        BR_TARGET_COUNT };
@@ -54,7 +54,9 @@ enum { BR_SOURCE_OFF = 0, BR_SOURCE_OSC = 1, BR_SOURCE_MIX = 2, BR_SOURCE_AMP = 
         * available, whatever wave the LFO itself is set to. */
        BR_SOURCE_GATE = 11, BR_SOURCE_LFO1_TRI = 12, BR_SOURCE_LFO1_SQU = 13,
        BR_SOURCE_LFO2_TRI = 14, BR_SOURCE_LFO2_SQU = 15,
-       BR_SOURCE_GLOBAL_LFO = 16, BR_SOURCE_NOTE_RANDOM = 17, BR_SOURCE_COUNT = 18 };
+       BR_SOURCE_GLOBAL_LFO = 16, BR_SOURCE_NOTE_RANDOM = 17,
+       /* The two values of the song block that is playing (pattern_song.h): 0 outside a song. */
+       BR_SOURCE_SONG_A = 18, BR_SOURCE_SONG_B = 19, BR_SOURCE_COUNT = 20 };
 BR_SHARED_INLINE uint32_t br_mod_source_active(uint32_t source)
 {
     return source != BR_SOURCE_OFF && source < BR_SOURCE_COUNT &&

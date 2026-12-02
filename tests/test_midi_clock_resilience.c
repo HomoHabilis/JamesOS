@@ -1,5 +1,5 @@
 /* Host-only end-to-end prototype through the real audio MIDI/clock APIs. */
-#define BR_MIDI_CLOCK_EXPERIMENT 1
+#define BR_MIDI_CLOCK 1
 #define DINGHY_HOST 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"

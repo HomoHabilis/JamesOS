@@ -9,15 +9,6 @@
 #define FM1_CPU1_WORKER_RESET_BIT (1u << 1)
 #define FM1_CPU1_WORKER_START_BIT (1u << 3)
 
-/* Diagnostic-only startup experiment. Keep the existing RAM entry stub as
- * the default until the XIP entry and C1 cache-invalidation behavior are
- * verified on hardware. */
-#ifndef FM1_C1_ICACHE_XIP_TRAMPOLINE
-#define FM1_C1_ICACHE_XIP_TRAMPOLINE 1
-#endif
-#if FM1_C1_ICACHE_XIP_TRAMPOLINE != 0 && FM1_C1_ICACHE_XIP_TRAMPOLINE != 1
-#error "FM1_C1_ICACHE_XIP_TRAMPOLINE must be 0 or 1"
-#endif
 
 static inline __attribute__((always_inline)) uint32_t fm1_cpu1_worker_hw_id(void)
 {

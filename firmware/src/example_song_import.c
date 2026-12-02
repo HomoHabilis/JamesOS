@@ -110,8 +110,8 @@ int fm1_example_song_import(unsigned id, br_pattern_bank *bank,
     staged_settings.tempo=d->tempo; staged_settings.swing=d->swing;
     for (uint32_t p=0u;p<BR_PARTS;++p) {
         uint32_t preset=d->preset[p];
-        if (p==BR_DRUM_PART && (preset==BR_KIT_808 || preset==BR_KIT_909))
-            preset=BR_ENABLE_PLAITS ? BR_KIT_PLAITS : BR_KIT_BRAIDS;
+        if (p==BR_DRUM_PART && preset>=BR_KIT_RETIRED_BRAIDS && preset<=BR_KIT_909)
+            preset=BR_KIT_PLAITS;
         staged_settings.preset[p]=preset;
     }
     *song=staged_song; *settings=staged_settings;

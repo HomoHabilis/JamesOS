@@ -7,8 +7,8 @@
  * what b9ef12f restores from it (session, owner bank, live pattern);
  * fixtures/gen_v5_store.c.txt is the generator (built in that tree). */
 #define DINGHY_DEVICE_SAVE_TEST 1
-#define FM1_PATTERN_TARGET_EXPERIMENT 1
-#define FM1_PATTERN_PROJECT_TARGET_EXPERIMENT 1
+#define FM1_PATTERN_TARGET 1
+#define FM1_PATTERN_PROJECT_TARGET 1
 #define FM1_CUT_FIXTURE 1
 #include "test_pattern_fixed_runtime.c"
 #include "pattern_boot_recovery.h"
@@ -65,7 +65,7 @@ int main(void)
      * the new 90s synthesized patch. */
     assert(expect[412] == BR_KIT_909);
     expect[412] = BR_KIT_PLAITS; expect[413] = 76u; expect[414] = 82u;
-    expect[415] = 70u; expect[417] = 0u; expect[422] = 78u; expect[541] = 92u;
+    expect[415] = 84u; expect[417] = 0u; expect[422] = 64u; expect[541] = 92u;   /* 90S KIT: HARMONICS 84, DECAY at rest */
     /* The historical session is v17; current captures are v18.  Migrate the
      * fixture independently with the standalone codec before comparing the
      * full session and pattern state. */

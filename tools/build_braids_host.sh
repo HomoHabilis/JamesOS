@@ -27,15 +27,15 @@ rm -f "$PLOUT"/*.o
         firmware/braids/upstream/braids/analog_oscillator.cc \
         firmware/braids/upstream/braids/digital_oscillator.cc \
         firmware/braids/upstream/braids/macro_oscillator.cc \
-        firmware/braids/upstream/braids/resources.cc \
-        firmware/braids/braids_perc_c_api.cc; do
+        firmware/braids/upstream/braids/resources.cc; do
         echo "braids $src $OUT/braids_$(basename "$src" .cc).o"
     done
     for src in \
         firmware/plaits/plaits_c_api.cc \
-        firmware/plaits/plaits_kit_c_api.cc \
+        firmware/plaits_kit/plaits_kit_c_api.cc \
         $(find firmware/plaits/upstream/plaits firmware/plaits/upstream/stmlib -name '*.cc' -type f | sort); do
         rel=${src#firmware/plaits/}
+        case "$src" in firmware/plaits_kit/*) rel=${src#firmware/plaits_kit/} ;; esac
         echo "plaits $src $PLOUT/plaits_$(printf '%s' "$rel" | tr '/' '_').o"
     done
 } | xargs -L 1 -P "$JOBS" sh -c '

@@ -46,6 +46,7 @@ static void btn(uint32_t b) { fm1_in.buttons |= 1u << b; host_pressed |= 1u << b
 static uint32_t settle_and_compare(const char *what)
 {
     uint32_t n = 0;
+    fm1_ms += BR_CHART_MS;                      /* the filter chart follows a moving knob at most every BR_CHART_MS: let that pass */
     while ((br_draw_more || br_ui.redraw) && n < 400u) { pass(); ++n; }
     br_ui.redraw = 1u;                          /* one more frame begun now: moving pictures at this moment */
     while ((br_draw_more || br_ui.redraw) && n < 800u) { pass(); ++n; }
@@ -128,7 +129,7 @@ int main(void)
         host_dot_missing=0u; host_dot_presence_watch=1u;
         btn(BTN_HOME); run_ms(350u);
         host_dot_presence_watch=0u;
-        CHECK(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == ((k + 1u) & 1u),
+        CHECK(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == (BR_PRODUCT_SMK37 ? (k + 1u) % 3u == 0u ? 0u : (k + 1u) % 3u == 1u ? 4u : 1u : ((k + 1u) & 1u)),
               "HOME press %u changes page", k);
         CHECK(!host_dot_missing, "HOME transition %u dots disappeared on %u LCD writes", k, host_dot_missing);
     }

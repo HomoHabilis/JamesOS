@@ -32,6 +32,19 @@ int br_pattern_snapshot_capture(br_pattern_snapshot *s)
     }
     return 0;
 }
+int br_pattern_snapshot_blank(br_pattern_snapshot *s)
+{
+    unsigned p;
+    if (!s) return -1;
+    memset(s, 0, sizeof *s);
+    for (p=0; p<BR_PARTS; ++p) { s->length[p]=br_part[p].length; s->division[p]=br_part[p].division; }
+    memset(s->synth_note, 255, sizeof s->synth_note);
+    memset(s->synth_velocity, 255, sizeof s->synth_velocity);
+    memset(s->kit_note, 255, sizeof s->kit_note);
+    memset(s->kit_pitch, 255, sizeof s->kit_pitch);
+    memset(s->kit_velocity, 100, sizeof s->kit_velocity);
+    return 0;
+}
 int br_pattern_snapshot_apply(const br_pattern_snapshot *s)
 {
     unsigned p, i, l;

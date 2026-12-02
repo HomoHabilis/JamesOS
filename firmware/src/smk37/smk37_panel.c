@@ -3,6 +3,13 @@
 #include "smk37_punch_pads.h"
 #include "smk37_fader_logic.h"
 
+/* ARRANGE's second screen, BLOCK (pattern_arranger_ui.c), is showing: the pads are its mute keys. */
+#if defined(BR_PATTERN_SONG) && BR_ARR_UI
+#define BR_SMK_BLOCK_SCREEN ((uint32_t)(br_ui.page == BR_PAGE_PS && BR_ARR_BLOCK))
+#else
+#define BR_SMK_BLOCK_SCREEN 0u
+#endif
+
 static void br_smk_outer_keys(void)
 {
     uint16_t held;
@@ -130,9 +137,9 @@ static void br_smk_expression(void)
             midi_send(0xB0u | previous, 64u, 0u);
         }
     }
+    br_smk_wheel_move(p, (uint32_t)amount);   /* the track's wheel and the global one (instrument_ui.c) */
     if (p < BR_SYNTH_PARTS) {
         br_smk_bend_q7[p] = bend / 32; /* +/- two semitones, Q7 */
-        br_smk_mod_wheel[p] = (uint8_t)amount;
         bend += 8192;
         if (br_midi_channels[p]) {
             if (bend != bend_sent || p != previous) midi_send(0xE0u | p, bend & 127, bend >> 7);
@@ -151,12 +158,11 @@ static void br_smk_controls(uint32_t buttons, uint32_t released, uint32_t *keys,
     static uint32_t seq_key_held;
     static uint16_t editor_pads;
     static smk_punch_pads_t punch_pads;
-    static uint8_t previous_mode;
-    static const uint8_t pattern_keys[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
+    static uint8_t previous_mode, previous_route;
     uint8_t velocity[SMK_NPAD];
     uint16_t held;
     uint16_t pressed = smk_pad_snapshot(&held, velocity);
-    static smk_chord_t chord;
+    static smk_link_chord_t chord;
     uint32_t down = fm1_in.buttons;
     /* NOTE REPEAT's LED shows the RETRIGGER page (written as FADER BANK's is; the hardware LED is unverified). */
     fm1_led[SMK_BUTTON_PHYSICAL[SMK_BTN_REPEAT]] = !es.mode && br_retrig_page();
@@ -167,11 +173,12 @@ static void br_smk_controls(uint32_t buttons, uint32_t released, uint32_t *keys,
         if (br_punch_key(&br_punch_ks, BR_PUNCH_SHIFT_KEY, 0u)) br_punch_changed();
     }
     if (es.mode) {
+        br_smk_chord_pads(0, 0);                       /* the chord pads let go (LOCK's latch stays) */
         br_smk_seq_keys(&seq_key_held, 0u, 0u, 0u, fm1_in.key_vel + SMK_KEY_F3);
         br_smk_drum_pads(0, held, velocity);
         smk_punch_pads_update(&punch_pads, 0, held, 0);
-        br_punch_ks.active = 0;
-        RING_PUBLISH(); br_punch_effect = 0;
+        br_punch_ks.active = 0; br_punch_ks.mode = 0;
+        RING_PUBLISH(); br_punch_mode = 0; br_punch_effect = 0;
         return;
     }
     if (repeat) {
@@ -189,34 +196,45 @@ static void br_smk_controls(uint32_t buttons, uint32_t released, uint32_t *keys,
     br_smk_outer_keys();
     br_smk_expression();
     uint32_t mode = br_seq_grid_page() || br_retrig_page();
-#ifdef BR_PATTERN_SONG_EXPERIMENT
+#ifdef BR_PATTERN_SONG
     if (br_ui.page == BR_PAGE_PS) mode = 2u;
 #endif
-    if (mode != previous_mode) editor_pads = 0;
-    previous_mode = (uint8_t)mode;
-    br_smk_drum_pads(0, held, velocity);
-    uint8_t punch = smk_punch_pads_update(&punch_pads, pressed, held,
-                                           !mode && br_punch_page());
+    /* A pad held across a change of job (also ARRANGE to BLOCK and back, +2) is let go first. */
+    if ((mode | BR_SMK_BLOCK_SCREEN << 2) != previous_mode) editor_pads = 0;
+    previous_mode = (uint8_t)(mode | BR_SMK_BLOCK_SCREEN << 2);
+    /* PADS (HOME screen 4): DRUMS plays the drum track from every page whose pads are free, PUNCH is the
+     * punch effects. A change of job lets go of everything first: one pass with no pad held. */
+    uint32_t route = smk_pad_route(mode, 0u, br_punch_page(), br_smk_pad_mode, br_smk_chord_active());
+    if (route != previous_route) { br_smk_drum_pads(0, 0, velocity); previous_route = (uint8_t)route; }
+    /* CHORD: the pads are the chord's; any other route lets every chord pad go (no stuck pad on return). */
+    br_smk_chord_pads(route == SMK_PADROUTE_CHORD ? pressed : 0, route == SMK_PADROUTE_CHORD ? held : 0);
+    br_smk_drum_pads(route == SMK_PADROUTE_DRUMS ? pressed : 0, held, velocity);
+    uint8_t punch = smk_punch_pads_update(&punch_pads, pressed, held, route == SMK_PADROUTE_PUNCH);
     uint8_t effect = punch;
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
+    uint8_t pad_mode = punch ? smk_punch_pads_mode(&punch_pads) : 0u;   /* the pad pressed last and still held */
     if (punch == BR_PUNCH_ECHO && br_fx_poly_loan_active()) {
         if (br_punch_ks.active != punch) br_message("ECHO UNAVAILABLE IN POLY");
         effect = BR_PUNCH_NONE;
     }
-#endif
-    if (br_punch_ks.active != punch || br_punch_effect != effect) {
+    if (br_punch_ks.active != punch || br_punch_effect != effect || br_punch_ks.mode != pad_mode) {
         if (punch && effect) {
-            static const char *const name[] = {"", "PUNCH LOOP", "PUNCH ECHO", "PUNCH FILTER", "PUNCH TREM"};
-            br_message(name[punch]);
+            char text[40] = "PUNCH ";   /* e.g. PUNCH LOOP 1/4 */
+            const char *name = br_punch_mode_name(punch, pad_mode);
+            uint32_t n = 6u;
+            while (*name && n + 1u < sizeof text) text[n++] = *name++;
+            text[n] = 0;
+            br_message(text);
         }
-        br_punch_ks.active = punch;
+        br_punch_ks.active = punch; br_punch_ks.mode = pad_mode;
         RING_PUBLISH();
-        br_punch_loop_len = br_punch_cfg.loop_len & 3u;
+        br_punch_loop_len = punch == BR_PUNCH_LOOP ? pad_mode & 3u : br_punch_cfg.loop_len & 3u;
+        br_punch_mode = pad_mode;
         br_punch_effect = effect;
         br_ui.redraw = 1u;
     }
     if (!mode) {
         br_smk_seq_keys(&seq_key_held, 0u, 0u, 0u, fm1_in.key_vel + SMK_KEY_F3);
+        br_smk_kb_seq(0u, 0u, 0);
         return;
     }
 
@@ -225,29 +243,27 @@ static void br_smk_controls(uint32_t buttons, uint32_t released, uint32_t *keys,
         int kit = br_is_kit(br_part[p].sound.preset);
         br_smk_seq_keys(&seq_key_held, *keys, *edges, br_seq_grid_page() && !kit,
                         fm1_in.key_vel + SMK_KEY_F3);
-        if (!br_step_press_pending() && !br_retrig_editing()) {
-            for (uint32_t k = 0; k < 27u; ++k) {
-                if (!(*edges & (1u << k))) continue;
-                if (kit) {
-                    if (br_black_key(k)) br_key_down(k, 0);
-                } else {
-                    uint32_t note = (uint32_t)(53 + (int32_t)k + 12 * br_ui.octave);
-                    br_ui.note[p] = note;
-                    br_ui.seq_default[p][0].note = (uint8_t)note;
-                    br_ui.redraw = 1;
-                }
-            }
+        /* Tonal track: the keys held together are a chord group that a held or tapped step pad takes, and
+         * otherwise the note or chord new steps get (br_smk_kb_seq). */
+        if (!kit) br_smk_kb_seq(*keys, *edges, fm1_in.key_vel + SMK_KEY_F3);
+        else {
+            br_smk_kb_seq(0u, 0u, 0);
+            if (!br_step_press_pending() && !br_retrig_editing())
+                for (uint32_t k = 0; k < 27u; ++k)
+                    if ((*edges & (1u << k)) && br_black_key(k)) br_key_down(k, 0);
         }
+        (void)p;
         *keys = *edges = 0;
     }
-    if (mode != 1u) br_smk_seq_keys(&seq_key_held, 0u, 0u, 0u, fm1_in.key_vel + SMK_KEY_F3);
+    if (mode != 1u) { br_smk_seq_keys(&seq_key_held, 0u, 0u, 0u, fm1_in.key_vel + SMK_KEY_F3); br_smk_kb_seq(0u, 0u, 0); }
     editor_pads = (uint16_t)((editor_pads | pressed) & held);
-    uint32_t count = mode == 2u ? 11u : SMK_NPAD;
-    for (uint32_t pad = 0; pad < count; ++pad) {
+    for (uint32_t pad = 0; pad < SMK_NPAD; ++pad) {
         uint32_t bit = 1u << pad;
-        uint32_t key = 1u << (mode == 2u ? pattern_keys[pad] : SMK_WHITE_NOTE[pad]);
-        if (editor_pads & bit) *keys |= key;
-        if (pressed & bit) *edges |= key;
+        /* Pattern page: the pattern keys; on ARRANGE's BLOCK screen the seven mute keys (smk_pattern_pad_key). */
+        uint32_t at = mode == 2u ? smk_pattern_pad_key(pad, BR_SMK_BLOCK_SCREEN) : SMK_WHITE_NOTE[pad];
+        if (at == SMK_PAD_NO_KEY) continue;
+        if (editor_pads & bit) *keys |= 1u << at;
+        if (pressed & bit) *edges |= 1u << at;
     }
 }
 
@@ -261,8 +277,15 @@ static void br_smk_pad_lights(void)
     int kit = br_is_kit(br_part[part].sound.preset);
     for (uint32_t pad = 0; pad < SMK_NPAD; ++pad) {
         uint32_t step = br_ui.step_bank * BR_BANK_STEPS + pad;
-#ifdef BR_PATTERN_SONG_EXPERIMENT
+#ifdef BR_PATTERN_SONG
         if (br_ui.page == BR_PAGE_PS) {
+            if (BR_SMK_BLOCK_SCREEN) {          /* the seven mute pads, full where the cursor block mutes */
+                uint8_t rgb[3];
+                smk_block_pad_rgb(pad, br_arr_on_block(),
+                                  br_arr_on_block() ? fm1_arr_get_block(&br_ps_state, br_arr_at(), FM1_ARR_MUTE) : 0u, rgb);
+                padled_set(pad, rgb[0], rgb[1], rgb[2]);
+                continue;
+            }
             if (pad == br_ps_state.active) padled_set(pad, 4u, 20u, 11u);
             else if (pad < FM1_PATTERN_COUNT && (br_ps_state.used & (1u << pad))) padled_set(pad, 3u, 7u, 16u);
             else padled_set(pad, 0u, 0u, pad < FM1_PATTERN_COUNT ? 2u : 0u);
@@ -276,13 +299,30 @@ static void br_smk_pad_lights(void)
             if (cursor) padled_set(pad, 24u, 12u, 2u);
             else if (on) padled_set(pad, kit ? 19u : 1u, kit ? 3u : 18u, kit ? 13u : 12u);
             else padled_set(pad, 0u, valid ? 2u : 0u, valid ? 3u : 0u);
+        } else if (!es.mode && br_smk_chord_active()) {
+            /* CHORD: types white-ish, extensions orange, LOCK blue, KEY green, voicing cyan; pads 4..7 dark.
+             * Dim normally, full when held / latched / on (smk_chord_pad_dim). */
+            static const uint8_t rgb_of[4][3] = {{14, 14, 12}, {22, 9, 1}, {2, 6, 22}, {3, 18, 4}};
+            static const uint8_t voicing_rgb[3] = {2, 14, 16};
+            int f = smk_chord_pad_function(pad);
+            uint32_t dim = smk_chord_pad_dim(pad, &br_smk_chord, br_smk_chord_key.enabled, smk_pad_down);
+            const uint8_t *rgb = f < (int)SMK_CH_E6 ? rgb_of[0] : f < (int)SMK_CH_LOCK ? rgb_of[1] :
+                f == SMK_CH_LOCK ? rgb_of[2] : f == SMK_PADFN_KEY ? rgb_of[3] : voicing_rgb;
+            if (!dim) padled_set(pad, 0u, 0u, 0u);
+            else padled_set(pad, rgb[0] / dim, rgb[1] / dim, rgb[2] / dim);
+        } else if (!es.mode && br_smk_pad_mode == SMK_PADS_DRUMS) {
+            /* DRUMS: each pad in its lane's colour (the punch columns'), dim, full while held */
+            static const uint8_t lane_colors[4][3] = {{20, 3, 2}, {19, 11, 1}, {2, 14, 21}, {12, 4, 18}};
+            const uint8_t *rgb = lane_colors[pad % BR_DRUM_LANES];
+            uint32_t dim = smk_drum_pad_dim((smk_pad_down & (1u << pad)) != 0u);
+            padled_set(pad, rgb[0] / dim, rgb[1] / dim, rgb[2] / dim);
         } else if (!es.mode && br_punch_page()) {
             static const uint8_t colors[4][3] = {{20, 3, 2}, {19, 11, 1}, {2, 14, 21}, {12, 4, 18}};
             const uint8_t *rgb = colors[pad % BR_DRUM_LANES];
             uint32_t dim = (smk_pad_down & (1u << pad)) ? 1u : 4u;
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT
+            if (br_punch_ks.active == pad % BR_DRUM_LANES + 1u)   /* the running effect: its live mode full, the rest half */
+                dim = pad / 4u == br_punch_ks.mode ? 1u : 2u;
             if (pad % BR_DRUM_LANES == 1u && br_fx_poly_loan_active()) dim = 16u;
-#endif
             padled_set(pad, rgb[0] / dim, rgb[1] / dim, rgb[2] / dim);
         } else padled_set(pad, 0u, 0u, 0u);
     }

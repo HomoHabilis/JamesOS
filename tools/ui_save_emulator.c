@@ -54,6 +54,7 @@ static int es_latest(int slot, es_record *out, int *copy) {
     if(out)*out=use?b:a; if(copy)*copy=use; return 1;
 }
 static int es_slot_ready(int slot) { (void)slot; return 1; }
+static void es_scan_now(int slot) { (void)slot; }   /* every slot is ready here */
 static int es_slot_loadable(int slot) { return es_latest(slot,0,0); }
 static int es_slot_retry(int slot) { (void)slot; return 0; }
 static void es_error(const char *s) { es.notice[0]=0; br_text_copy(es.error,s,sizeof es.error); br_message(s); br_ui.message_until+=2000u; }

@@ -23,6 +23,10 @@ static void init_pattern(br_pattern_snapshot *p) {
 }
 int main(void) {
  size_t len=0; session[0]=0x42; init_pattern(&live); fm1_pattern_song_init(&state);
+ /* Chord steps (instrument.h BR_STEP_CHORD_MASK) live in the step word: every pattern below copies these, and
+  * the byte-exact comparisons after the round trips show the project format keeps them. */
+ live.step[1][3]=BR_NOTE_STEP(60,100)|4u|7u<<5|11u<<10; live.step[2][63]=BR_NOTE_STEP(36,90)|BR_STEP_TIE|31u;
+ assert(br_chord_word_valid(live.step[1][3]) && br_chord_word_valid(live.step[2][63]));
  assert(br_pattern_bank_init(&bank,source_arena,sizeof source_arena)==BR_BANK_OK);
  for(unsigned i=1;i<FM1_PATTERN_COUNT;i++) { clip=live; clip.step[0][i]=i+1; clip.synth_note[0][i]=(uint8_t)(48+i); assert(br_pattern_bank_paste(&bank,i,&live,&clip,encoded,sizeof encoded)==BR_BANK_OK); }
  state.used=bank.used; state.active=bank.active; assert(state.used==0x7ff);
@@ -32,7 +36,7 @@ int main(void) {
  assert(fm1_arr_set_mode(&state,FM1_SONG_MODE_SONG)==FM1_ARR_OK && fm1_arr_set_end(&state,FM1_SONG_END_LOOP)==FM1_ARR_OK);
  work.compressed=encoded; work.compressed_capacity=sizeof encoded; work.session=work_session; work.arena=work_arena; work.arena_capacity=sizeof work_arena; work.pattern=&work_pattern;
  assert(fm1_project_encode(session,&bank,&live,&state,valid,0,&work,wire,sizeof wire,&len)==FM1_PROJECT_OK);
- assert(len>FM1_PROJECT_SESSION+FM1_PROJECT_HEADER_BYTES && wire[4]==6 && wire[5]==0 && wire[6]==FM1_PROJECT_HEADER_BYTES && !wire[19] && wire[20]==(uint8_t)FM1_PROJECT_SESSION && wire[21]==(uint8_t)(FM1_PROJECT_SESSION>>8) && !wire[22] && !wire[23]);
+ assert(len>FM1_PROJECT_SESSION+FM1_PROJECT_HEADER_BYTES && wire[4]==FM1_PROJECT_ENVELOPE_VERSION && wire[5]==0 && wire[6]==FM1_PROJECT_HEADER_BYTES && !wire[19] && wire[20]==(uint8_t)FM1_PROJECT_SESSION && wire[21]==(uint8_t)(FM1_PROJECT_SESSION>>8) && !wire[22] && !wire[23]);
  assert(fm1_project_source_init(&source,session,&bank,&live,&state,valid,0,&work)==FM1_PROJECT_OK && source.total==len);
  for(uint32_t i=0;i<len;) { uint32_t n=(len-i>117)?117:(uint32_t)(len-i); assert(!fm1_project_source_read(&source,i,streamed+i,n)); i+=n; }
  assert(!memcmp(wire,streamed,len));
@@ -56,7 +60,7 @@ int main(void) {
    memcpy(wire,keep,len); }
  for(unsigned i=0;i<FM1_PATTERN_COUNT;i++){ assert(br_pattern_bank_copy(&loaded_bank,i,&loaded,&compare)==BR_BANK_OK); if(i==0) assert(!memcmp(&compare,&live,sizeof live)); else { clip=live; clip.step[0][i]=i+1; clip.synth_note[0][i]=(uint8_t)(48+i); assert(!memcmp(&compare,&clip,sizeof clip)); } }
  fm1_project_old_format_seen=0u; wire[4]=4; assert(fm1_project_decode_stream(read_at,&len,(uint32_t)len,valid,0,&work,restored,&loaded_bank,target_arena,sizeof target_arena,&loaded,&loaded_state)==FM1_PROJECT_INVALID && fm1_project_old_format_seen); /* envelope 4 = old project */
- wire[4]=7; fm1_project_old_format_seen=0u; assert(fm1_project_decode_stream(read_at,&len,(uint32_t)len,valid,0,&work,restored,&loaded_bank,target_arena,sizeof target_arena,&loaded,&loaded_state)==FM1_PROJECT_INVALID && !fm1_project_old_format_seen); wire[4]=6;
+ wire[4]=FM1_PROJECT_ENVELOPE_VERSION+1u; fm1_project_old_format_seen=0u; assert(fm1_project_decode_stream(read_at,&len,(uint32_t)len,valid,0,&work,restored,&loaded_bank,target_arena,sizeof target_arena,&loaded,&loaded_state)==FM1_PROJECT_INVALID && !fm1_project_old_format_seen); wire[4]=FM1_PROJECT_ENVELOPE_VERSION;
  wire[len-1]^=1; assert(fm1_project_decode_stream(read_at,&len,(uint32_t)len,valid,0,&work,restored,&loaded_bank,target_arena,sizeof target_arena,&loaded,&loaded_state)==FM1_PROJECT_INVALID);
  /* A real version-5 project (written by b9ef12f, tests/fixtures/gen_v5_project.c.txt) loads exactly as
   * b9ef12f loads it, with an empty arrangement; saved again it is version 6. */
@@ -72,7 +76,7 @@ int main(void) {
      else if(pass==1) assert(fm1_project_decode(v5,n5,valid_v5,0,&work,restored,&loaded_bank,arena2,sizeof arena2,&loaded,&st)==FM1_PROJECT_OK);
      else { size_t l2=0; static uint8_t again[FM1_PROJECT_MAX];
        assert(fm1_project_encode(ksess,&kb,&kl,&ks,valid_v5,0,&work,again,sizeof again,&l2)==FM1_PROJECT_OK);
-       assert(again[4]==6 && l2==n5+FM1_PROJECT_ARRANGEMENT);
+       assert(again[4]==FM1_PROJECT_ENVELOPE_VERSION && l2==n5+FM1_PROJECT_ARRANGEMENT);
        memset(&loaded,0,sizeof loaded); memset(restored,0,sizeof restored);
        assert(fm1_project_decode(again,l2,valid_v5,0,&work,restored,&loaded_bank,arena2,sizeof arena2,&loaded,&st)==FM1_PROJECT_OK); }
      assert(!fm1_project_old_format_seen);

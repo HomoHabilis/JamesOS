@@ -6,10 +6,11 @@ same compiler defines as tools/build.py:
 
     fm1 + poly     -DBR_CAP_POLY=1 (tools/build.py --target fm1, the device default; product.h
                    then also selects BR_POLY_SUPPORT and the size-constrained mode)
-    fm1, no poly   nothing (product.h's FM-1 default; = tools/build.py --target fm1 --no-polyphony)
+    fm1, no poly   nothing (product.h's FM-1 default; no device build since 29 Nov 2026, kept for
+                   runners that compile a unit without polyphony)
     smk37 + poly   -DBR_PRODUCT=BR_PRODUCT_ID_SMK37 (product.h's SMK default; = tools/build.py
                    --target smk37)
-    smk37, no poly -DBR_PRODUCT=BR_PRODUCT_ID_SMK37 -DBR_CAP_POLY=0 (--target smk37 --no-polyphony)
+    smk37, no poly -DBR_PRODUCT=BR_PRODUCT_ID_SMK37 -DBR_CAP_POLY=0 (no device build either)
 
 The interface is always HD: firmware/src/gfx_hd.h defines BR_UI_HD 1 (the standard pixel
 interface was removed), so no interface define is passed.
@@ -46,15 +47,13 @@ ENV_EXTRA_DEFINES = 'BR_HOST_EXTRA_DEFINES'
 SHIM = Path(__file__).resolve().parent / 'host_cc'
 
 Config = namedtuple('Config', 'target poly')
-# The suite matrix: each product with polyphony (its device default) and without
-# (tools/build.py --no-polyphony).
+# The suite matrix: the two instrument builds. Both have polyphony; the configurations without it were
+# retired with tools/build.py --no-polyphony (29 Nov 2026).
 CONFIGS = {
     'fm1': Config('fm1', True),
-    'fm1-nopoly': Config('fm1', False),
     'smk37': Config('smk37', True),
-    'smk37-nopoly': Config('smk37', False),
 }
-MATRIX = ('fm1', 'fm1-nopoly', 'smk37', 'smk37-nopoly')
+MATRIX = ('fm1', 'smk37')
 
 
 def config_name(cfg):
@@ -89,7 +88,7 @@ def product_flags(tgt=None, with_poly=None):
     with_poly = poly() if with_poly is None else with_poly
     if tgt == 'fm1':
         return ['-DBR_CAP_POLY=1'] if with_poly else []
-    return ['-DBR_PRODUCT=BR_PRODUCT_ID_SMK37'] + ([] if with_poly else ['-DBR_CAP_POLY=0'])
+    return ['-DBR_PRODUCT=BR_PRODUCT_ID_SMK37']     # polyphony is part of every build: never -DBR_CAP_POLY=0
 
 
 def environment(tgt, with_poly=None, base=None):
@@ -161,14 +160,14 @@ def known_macros(tgt=None, with_poly=None):
     """the product.h macros select_product() resolves, as product.h defines them"""
     tgt = target() if tgt is None else tgt
     smk = 1 if tgt == 'smk37' else 0
-    p = int(bool(poly() if with_poly is None else with_poly))
+    p = 1       # firmware/product.h fixes polyphony at 1 (the build without it was removed)
     return {'BR_PRODUCT_ID_FM1': 1, 'BR_PRODUCT_ID_SMK37': 2, 'BR_PRODUCT': 2 if smk else 1,
             'BR_PRODUCT_FM1': 1 - smk, 'BR_PRODUCT_SMK37': smk,
             'BR_CAP_PADS': smk, 'BR_CAP_FADERS': smk, 'BR_CAP_WHEELS': smk, 'BR_CAP_VELOCITY': smk,
-            'BR_CAP_DIN_MIDI': 1 - smk, 'BR_CAP_SUPPLY396': 1 - smk, 'BR_CAP_POLY': p,
+            'BR_CAP_DIN_MIDI': 1 - smk, 'BR_CAP_SUPPLY396': 1, 'BR_CAP_POLY': p,
             # product.h defines the poly engine switch (value 1) only when BR_CAP_POLY is 1
-            'BR_POLY_SCHEDULER_EXPERIMENT': 1 if p else None,
-            'defined(BR_POLY_SCHEDULER_EXPERIMENT)': p,
+            'BR_POLY_SCHEDULER': 1 if p else None,
+            'defined(BR_POLY_SCHEDULER)': p,
             'BR_POLY_SUPPORT': int(p or smk),
             'BR_POLY_SIZE_CONSTRAINED': int(p and not smk)}
 

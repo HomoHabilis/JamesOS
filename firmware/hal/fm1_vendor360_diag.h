@@ -36,7 +36,7 @@ static inline uint32_t fm1_vpd_attempt_valid(const volatile fm1_vpd_attempt_t *r
     const volatile uint32_t *p=(const volatile uint32_t *)r;
     return r && r->magic==FM1_VPD_ATTEMPT_MAGIC && r->version==1u &&
         r->byte_size==sizeof(*r) && r->sequence && r->sequence!=0xffffffffu &&
-        (r->phase==1u || r->phase==2u) &&
+        (r->phase==1u || r->phase==2u || (r->phase==3u && r->status!=FM1_VP_OK)) &&
         r->checksum==fm1_vpd_hash(p+1u,sizeof(*r)/4u-2u);
 }
 static inline volatile fm1_vpd_attempt_t *fm1_vpd_attempt_begin(
@@ -63,14 +63,17 @@ static inline volatile fm1_vpd_attempt_t *fm1_vpd_attempt_begin(
     return r;
 }
 static inline void fm1_vpd_attempt_finish(volatile fm1_vpd_attempt_t slots[2],
-                                          volatile fm1_vpd_attempt_t *intent,uint32_t status)
+                                          volatile fm1_vpd_attempt_t *intent,uint32_t status,
+                                          uint32_t write_count)
 {
     volatile fm1_vpd_attempt_t *done=intent==&slots[0]?&slots[1]:&slots[0];
     volatile uint32_t *d=(volatile uint32_t *)done;
     const volatile uint32_t *s=(const volatile uint32_t *)intent;uint32_t i;
     done->magic=0u;fm1_fault_ram_code_barrier();
     for(i=1u;i<sizeof(*done)/4u-1u;i++)d[i]=s[i];
-    done->phase=2u;done->status=status;
+    /* Phase 3 means a completed failure provably before the first write was
+     * attempted. An interrupted intent or even a failed write stays unsafe. */
+    done->phase=(status!=FM1_VP_OK && write_count==0u)?3u:2u;done->status=status;
     done->checksum=fm1_vpd_hash(d+1u,sizeof(*done)/4u-2u);
     fm1_fault_ram_code_barrier();done->magic=FM1_VPD_ATTEMPT_MAGIC;fm1_fault_ram_code_barrier();
 }
@@ -88,13 +91,14 @@ static inline uint32_t fm1_vpd_attempt_matches(const volatile fm1_vpd_attempt_t 
     return 1u;
 }
 static inline uint32_t fm1_vpd_completion_valid(const volatile fm1_vpd_attempt_t slots[2],
-    const volatile fm1_vpd_attempt_t *intent,uint32_t status)
+    const volatile fm1_vpd_attempt_t *intent,uint32_t status,uint32_t write_count)
 {
     const volatile fm1_vpd_attempt_t *done=intent==&slots[0]?&slots[1]:&slots[0];
     const volatile uint32_t *a=(const volatile uint32_t *)intent,*b=(const volatile uint32_t *)done;
     uint32_t i;
     if(!fm1_vpd_attempt_valid(intent)||intent->phase!=1u ||
-       !fm1_vpd_attempt_valid(done)||done->phase!=2u||done->status!=status)return 0u;
+       !fm1_vpd_attempt_valid(done)||
+       done->phase!=((status!=FM1_VP_OK && write_count==0u)?3u:2u)||done->status!=status)return 0u;
     for(i=1u;i<sizeof(*done)/4u-1u;i++)
         if(i!=5u && i!=6u && a[i]!=b[i])return 0u;
     return 1u;
@@ -106,6 +110,8 @@ static inline uint32_t fm1_vpd_requires_recovery(const volatile fm1_vpd_attempt_
     if(!v0&&!v1)return 0u;
     latest=!v0?&slots[1]:!v1?&slots[0]:
         (int32_t)(slots[1].sequence-slots[0].sequence)>0?&slots[1]:&slots[0];
+    if(v0&&slots[0].sequence==latest->sequence&&slots[0].phase==3u)return 0u;
+    if(v1&&slots[1].sequence==latest->sequence&&slots[1].phase==3u)return 0u;
     if(v0&&slots[0].sequence==latest->sequence&&slots[0].phase==2u)return slots[0].status!=0u;
     if(v1&&slots[1].sequence==latest->sequence&&slots[1].phase==2u)return slots[1].status!=0u;
     return 1u;

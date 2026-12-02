@@ -51,11 +51,11 @@ def convert(source, destination, helpers=None):
         legacy = candidates[0].read_bytes()
         if len(legacy) != 3584 or legacy[4:6] != b'\x11\0':
             raise ValueError('Session converter produced an invalid record')
-        mover, moved = (helpers or temp) / 'move-track-patches', temp / 'session.v20'
+        mover, moved = (helpers or temp) / 'move-track-patches', temp / 'session.v22'
         build_helper(['cc', '-std=c11', '-O1', 'tools/session_v17_track_patches.c'], mover, helpers)
         subprocess.run([str(mover), str(candidates[0]), str(raw), str(moved)], cwd=ROOT, check=True)
         session = moved.read_bytes()
-        if len(session) != 3584 or session[4:6] != b'\x14\0':
+        if len(session) != 3584 or session[4:6] != b'\x16\0':   # the current session version, 22
             raise ValueError('Track patch migration produced an invalid record')
         header = bytearray(24); header[:20] = old[:20]
         struct.pack_into('<HH', header, 4, 5, 24)
@@ -66,7 +66,7 @@ def convert(source, destination, helpers=None):
         struct.pack_into('<I', project, 12, zlib.crc32(project))
         envelope, output, helper = temp / 'converted.fmp', temp / 'converted.psc', (helpers or temp) / 'validate'
         envelope.write_bytes(project)
-        build_helper(['cc', '-std=c11', '-O1', '-DBR_PATTERN_BANK_EXPERIMENT=1', '-DBR_MODEL_MOD_EXPERIMENT=1',
+        build_helper(['cc', '-std=c11', '-O1', '-DBR_PATTERN_BANK=1', '-DBR_MODEL_MOD=1',
                       '-Ifirmware/src', '-Ifirmware/gen', 'tools/project_v4_validate_encode.c',
                       'firmware/src/pattern_project.c', 'firmware/src/pattern_bank.c',
                       'firmware/src/pattern_storage_codec.c', 'firmware/src/pattern_song.c'], helper, helpers)

@@ -315,7 +315,10 @@ int main(void)
                 if (b >= 200u && b < 210u && m > at) at = m;
                 if (b >= 250u && m > after) after = m;
             }
-            assert(before > 500.0 && at < 1.25 * (before > after ? before : after));
+            /* Limit 1.35 (was 1.25). Since 29 Nov 2026 the host builds the Plaits engines at the instrument's own
+             * 44.1 kHz instead of the old 32 kHz source default, which changes the test signal: the largest
+             * measured ratio is now 1.26 (case 5) against 1.07 before. The firmware under test did not change. */
+            assert(before > 500.0 && at < 1.35 * (before > after ? before : after));
         }
     }
 

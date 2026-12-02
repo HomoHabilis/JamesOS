@@ -1,4 +1,10 @@
 /* Hardware-specific backend for the shared SAVE interface. */
+#if (defined(FM1_DEVICE) && FM1_DEVICE) || defined(FM1_START_NOTE_TEST)
+#include "start_note.h"
+#define FM1_NOTE_VERIFIED_SAVE() fm1_start_note_saved(&fm1_start_note)
+#else
+#define FM1_NOTE_VERIFIED_SAVE() ((void)0)
+#endif
 #if defined(BR_PATTERN_PROJECT_STREAM_HOST) && BR_PATTERN_PROJECT_STREAM_HOST
 #if defined(FM1_DEVICE) && FM1_DEVICE
 #error "Pattern stream project UI cannot bind on target before qualification"
@@ -11,8 +17,8 @@
 #define br_pp_ui_load br_pair_ui_load
 #define br_pp_ui_init_project br_pair_ui_init_project
 #define br_pp_ui_recover br_pair_ui_recover
-#elif defined(FM1_PATTERN_PROJECT_TARGET_EXPERIMENT) && FM1_PATTERN_PROJECT_TARGET_EXPERIMENT
-#if !defined(FM1_PATTERN_TARGET_EXPERIMENT) || !FM1_PATTERN_TARGET_EXPERIMENT
+#elif defined(FM1_PATTERN_PROJECT_TARGET) && FM1_PATTERN_PROJECT_TARGET
+#if !defined(FM1_PATTERN_TARGET) || !FM1_PATTERN_TARGET
 #error "Target project UI requires the target pattern experiment"
 #endif
 #define BR_PATTERN_PROJECT_UI 1
@@ -126,7 +132,7 @@ static void es_scan_slot(int slot) {
 /* The host configures the owner and store after br_app_init, then calls this
  * once to restore the last committed working project. */
 static void br_project_host_ui_reset(void) {
-#if defined(FM1_PATTERN_TICK_CLAIM_PROTOTYPE) && FM1_PATTERN_TICK_CLAIM_PROTOTYPE
+#if defined(FM1_PATTERN_TICK_CLAIM) && FM1_PATTERN_TICK_CLAIM
 #endif
 }
 #if BR_PATTERN_PROJECT_UI_TARGET
@@ -166,7 +172,7 @@ static void es_scan_tick(void) {
     if(es_project_fault || !br_pp_target_ready() || es_project_boot_state!=1u)return;
 #endif
     if(!es.mode || br_playing || !br_engine_quiet() || !br_fx_quiet())return;
-#if BR_PATTERN_PROJECT_UI_TARGET && defined(FM1_PATTERN_DEVICE_CANDIDATE) && FM1_PATTERN_DEVICE_CANDIDATE && defined(FM1_PATTERN_V16_ONLY) && FM1_PATTERN_V16_ONLY
+#if BR_PATTERN_PROJECT_UI_TARGET && defined(FM1_PATTERN_DEVICE) && FM1_PATTERN_DEVICE && defined(FM1_PATTERN_V16_ONLY) && FM1_PATTERN_V16_ONLY
     /* The protected settings record is independent of the pattern partition.
      * Only a legacy migration still owns the project scratch buffers. */
     if(br_pattern_session_scratch_blocked())return;
@@ -234,7 +240,7 @@ static int es_write(int slot,const char *name) {
     if(!br_pp_target_ready() || es_project_boot_state!=1u){es_error(es_project_boot_state==2u?"RECOVERY FAILED":"STORE LOCKED");return 0;}
 #endif
     if(!es_slot_ready(slot)){es_error("SCANNING SLOTS");return 0;}
-    if(br_playing){es_error("STOP PLAYBACK");return 0;}
+    if(!br_stop_for_storage()){es_error("STOP MIDI CLOCK");return 0;}
     es_storage_feedback("SAVING...");
     if(!es_silence_for_save()){es_error("BUSY");return 0;}
 #if !BR_PATTERN_PROJECT_UI_TARGET
@@ -255,6 +261,7 @@ static int es_write(int slot,const char *name) {
         es_error("RECOVERY NEEDED");return 0;
     }
     if(rc!=PFS_OK){es_error(rc==PFS_FULL?"STORE FULL":"SAVE FAILED");return 0;}
+    FM1_NOTE_VERIFIED_SAVE(); /* explicit user SAVE succeeded and was read back */
     es_directory[slot].state=1;br_text_copy(es_directory[slot].name,name,sizeof es_directory[slot].name);
     es.current=slot;es.error[0]=0;return 1;
 }
@@ -262,12 +269,13 @@ static int es_write(int slot,const char *name) {
 static int es_write(int slot,const char *name) {
     int rc; ps_info info;
     if(!es_slot_ready(slot)){es_error("SCANNING SLOTS");return 0;}
-    if(br_playing){es_error("STOP PLAYBACK");return 0;}
+    if(!br_stop_for_storage()){es_error("STOP MIDI CLOCK");return 0;}
     es_storage_feedback("SAVING...");
     if(!es_silence_for_save()){es_error("BUSY");return 0;}
     { uint32_t recording=br_recording; br_recording=0u;
       rc=br_project_save((uint32_t)slot,name,es_directory[slot].state==3,&info); br_recording=recording; }
     if(rc!=PS_OK){es_error("SAVE FAILED");es_directory[slot].state=0;return 0;}
+    FM1_NOTE_VERIFIED_SAVE(); /* explicit user SAVE succeeded and was read back */
     es_directory[slot].state=1;br_text_copy(es_directory[slot].name,info.name,sizeof es_directory[slot].name);
     es.current=slot;es.error[0]=0;return 1;
 }
@@ -280,7 +288,8 @@ static void es_finish_pending(void) {
     if(es_project_fault){es_error("RECOVERY NEEDED");return;}
     if(!br_pp_target_ready() || es_project_boot_state!=1u){es_error(es_project_boot_state==2u?"RECOVERY FAILED":"STORE LOCKED");return;}
 #endif
-    if(br_playing || (es.pending!=2 && (!br_engine_quiet() || !br_fx_quiet()))){es_error("STOP AND WAIT");return;}
+    if(!br_stop_for_storage()){es_error("STOP MIDI CLOCK");return;}
+    if(es.pending!=2 && !es_silence_for_save()){es_error("BUSY");return;}   /* notes and effect tails are cut, as SAVE does */
     es_storage_feedback(es.pending==1?"LOADING...":"INITIALIZING...");
     if(es.pending==2 && !es_silence_for_save()){es_error("BUSY");return;}
 #if !BR_PATTERN_PROJECT_UI_TARGET
@@ -319,7 +328,8 @@ static void es_finish_pending(void) {
 #else
 static void es_finish_pending(void) {
     int rc;
-    if(br_playing || (es.pending!=2 && (!br_engine_quiet() || !br_fx_quiet()))){es_error("STOP AND WAIT");return;}
+    if(!br_stop_for_storage()){es_error("STOP MIDI CLOCK");return;}
+    if(es.pending!=2 && !es_silence_for_save()){es_error("BUSY");return;}   /* notes and effect tails are cut, as SAVE does */
     es_storage_feedback(es.pending==1?"LOADING...":"INITIALIZING...");
     if(es.pending==2 && !es_silence_for_save()){es_error("BUSY");return;}
     if(es.pending==2) {
@@ -345,6 +355,7 @@ static int es_silence_for_save(void) {
     uint32_t i;
     if (br_playing) return 0;
     if (br_engine_quiet() && br_fx_quiet()) return 1;
+    if (!br_poly_before_engine_init()) return 0;   /* never rebuild the engines under the poly voices */
     if (!br_quiescent_transaction_begin()) return 0;
     for (i=0u;i<7u;++i) br_midi_output_release_destination(i);
     br_midi_route_invalidate(&br_midi_routes,15u);
@@ -359,6 +370,17 @@ static int es_silence_for_save(void) {
     i = br_engine_quiet() && br_fx_quiet();
     br_quiescent_transaction_end();
     return (int)i;
+}
+/* A slot the menu has not read yet (it reads only while nothing plays or rings): stop, silence and read it now. */
+static void es_scan_now(int slot) {
+    if(es_slot_ready(slot) || !br_stop_for_storage() || !es_silence_for_save())return;
+#if BR_PATTERN_PROJECT_UI_TARGET
+    if(!es_project_fault && br_pp_target_ready() && es_project_boot_state==1u){
+        uint32_t recording=br_recording; br_recording=0u; es_scan_slot(slot); br_recording=recording;
+    }
+#else
+    if(br_quiescent_transaction_begin()){ es_scan_slot(slot); br_quiescent_transaction_end(); }
+#endif
 }
 static void es_open(void) {
     uint32_t k;

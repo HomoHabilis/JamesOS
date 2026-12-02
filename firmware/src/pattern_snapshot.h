@@ -36,4 +36,7 @@ static inline unsigned br_pattern_snapshot_bars(const br_pattern_snapshot *s)
  * Returns 0 on success, -1 for a null argument. */
 int br_pattern_snapshot_capture(br_pattern_snapshot *snapshot);
 int br_pattern_snapshot_apply(const br_pattern_snapshot *snapshot);
+/* A pattern with no steps (every step as br_step_trigger_clear leaves it), with the live
+ * track lengths and speeds. Reads only those two live fields of each track. */
+int br_pattern_snapshot_blank(br_pattern_snapshot *snapshot);
 #endif

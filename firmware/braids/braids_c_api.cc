@@ -17,11 +17,7 @@ struct State {
   uint8_t reserved[3];
   uint16_t phase_num;
   uint16_t raw_count;
-#if FM1_NATIVE_OUTPUT_32K
-  int16_t raw[104]; /* 3 raw 96 kHz samples/output + one lookahead, in 24-frame appends */
-#else
   int16_t raw[72];
-#endif
   int16_t history[8];
 };
 
@@ -107,13 +103,8 @@ extern "C" void braids_render_mix(void *state, uint32_t model,
                               int32_t pitch_q7, uint16_t timbre_q15,
                               uint16_t color_q15, int16_t *out, uint32_t n,
                               uint32_t mix) {
-#if FM1_NATIVE_OUTPUT_32K
-  static const uint32_t kRatioNumerator = 3u;  /* Braids raw oscillator runs at 96 kHz. */
-  static const uint32_t kRatioDenominator = 1u;
-#else
   static const uint32_t kRatioNumerator = 320u;
   static const uint32_t kRatioDenominator = 147u;
-#endif
   static const int16_t kResampler[9] = {0, -137, 364, 5287, 21740,
                                          5287, 364, -137, 0};
   uint8_t sync[24] = {0};
@@ -158,16 +149,12 @@ extern "C" void braids_render_mix(void *state, uint32_t model,
   for (uint32_t i = 0; i < n; ++i) {
     uint32_t position_num = s->phase_num + i * kRatioNumerator;
     uint32_t index = position_num / kRatioDenominator;
-#if FM1_NATIVE_OUTPUT_32K
-    out[i] = s->raw[index];
-#else
     uint32_t fraction = position_num % kRatioDenominator;
     int32_t a = s->raw[index];
     int32_t b = s->raw[index + 1u];
     out[i] = static_cast<int16_t>((a * (int32_t)(kRatioDenominator - fraction) +
                                   b * (int32_t)fraction) /
                                  (int32_t)kRatioDenominator);
-#endif
   }
   s->phase_num = static_cast<uint16_t>(end_num % kRatioDenominator);
   if (consumed) {

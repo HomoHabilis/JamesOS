@@ -37,9 +37,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'firmware/src/instrument_filter_ladder.h'
-RATES = (('!FM1_NATIVE_OUTPUT_32K && !FM1_NATIVE_OUTPUT_48K', 44100),
-         ('FM1_NATIVE_OUTPUT_48K', 48000),
-         ('FM1_NATIVE_OUTPUT_32K', 32000))
+# One rate: the instrument runs at 44.1 kHz (the 32 and 48 kHz builds were retired on 29 Nov 2026).
+RATES = ((None, 44100),)
 SUFFIX = {44100: '', 48000: '_48k', 32000: '_32k'}
 F0 = 20.0
 LP_TOP = 16000.0
@@ -144,25 +143,25 @@ def render():
     out.append(' * 20 * ratio^p, ratio in Q24. */')
     for cond, fs in RATES:
         lp, hp = lp_hz(fs), hp_hz(fs)
-        out.append('#if %s' % cond)
+        if cond: out.append('#if %s' % cond)
         out.append('#define BR_FILTER_LP_KEY_Q16 %du' % round(65536 / st_per_step(lp)))
         out.append('#define BR_FILTER_HP_KEY_Q16 %du' % round(65536 / st_per_step(hp)))
         out.append('#define BR_FILTER_LP_RATIO_Q24 %du' % round((lp[1] / lp[0]) * (1 << 24)))
         out.append('#define BR_FILTER_HP_RATIO_Q24 %du' % round((hp[1] / hp[0]) * (1 << 24)))
-        out.append('#endif')
+        if cond: out.append('#endif')
     out.append('#endif')
     out.append('#if !defined(BR_FILTER_LAW_ONLY) && !defined(BR_FILTER_TABLES_H)')
     out.append('#define BR_FILTER_TABLES_H')
     for cond, fs in RATES:
-        out.append('#if %s' % cond)
+        if cond: out.append('#if %s' % cond)
         table(out, 'int32_t', 'br_filter_ladder_g' + SUFFIX[fs], lp_table(fs), 7)
-        out.append('#endif')
+        if cond: out.append('#endif')
     out.append('/* High-pass g = tan(pi*fc/fs), Q29: -3 dB (resonance 0) geometric from 20 Hz')
     out.append(' * (position 0) to %s. */' % ', '.join('%.0f Hz at %g kHz' % (hp_top(fs), fs / 1000) for _, fs in RATES))
     for cond, fs in RATES:
-        out.append('#if %s' % cond)
+        if cond: out.append('#if %s' % cond)
         table(out, 'int32_t', 'br_filter_hp_g' + SUFFIX[fs], hp_table(fs), 7)
-        out.append('#endif')
+        if cond: out.append('#endif')
     out.append('/* High-pass damping q = 1/Q, Q15, at resonance 0, 8, ..., 128 (interpolated');
     out.append(' * between): Butterworth at 0, peak +16*r/127 dB. */')
     table(out, 'uint16_t', 'br_filter_hp_q_nodes', hp_q_nodes(), 9)

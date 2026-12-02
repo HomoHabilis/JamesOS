@@ -18,6 +18,36 @@ int main(void)
         assert(count[1] == 3u && count[2] == 2u && count[3] == 3u && count[4] == 2u);
         (void)black;
     }
+    /* Fixed mode per key, left to right = slow to fast (cfg field numbering). */
+    {
+        static const uint8_t key[10] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22};
+        static const uint8_t mode[10] = {1, 2, 3, 1, 2, 0, 1, 2, 1, 2};
+        DOWN(25u);
+        for (uint32_t i = 0u; i < 10u; ++i) {
+            DOWN(key[i]);
+            assert(s.active == br_punch_group(key[i]) && s.mode == mode[i] && br_punch_keys_mode(&s) == mode[i]);
+            assert(br_punch_key_mode(key[i]) == mode[i]);
+            UP(key[i]); assert(s.active == BR_PUNCH_NONE && s.mode == 0u && !s.n);
+        }
+        /* The newest held key rules; a release falls back to the earlier key still held. */
+        DOWN(13u); DOWN(17u); assert(s.mode == 2u);
+        DOWN(15u); assert(s.mode == 1u && s.n == 3u);
+        UP(17u);   assert(s.mode == 1u);                 /* a release of an older key changes nothing */
+        DOWN(13u); assert(s.mode == 0u && s.n == 2u);    /* pressing again: moves to the newest */
+        UP(13u);   assert(s.mode == 1u);                 /* falls back to 15 */
+        DOWN(8u);  assert(s.active == BR_PUNCH_FILTER && s.mode == 1u && !(s.held & (1u << 8)));   /* other group */
+        UP(8u); assert(s.mode == 1u);
+        UP(15u);   assert(s.active == BR_PUNCH_NONE && s.mode == 0u && !s.n);
+        DOWN(1u); DOWN(3u); UP(25u); assert(s.active == BR_PUNCH_NONE && !s.n && s.mode == 0u);
+        UP(1u); UP(3u);
+    }
+    /* Names of the modes (badge and SMK message text). */
+    assert(!strcmp(br_punch_mode_name(BR_PUNCH_LOOP, 2u), "LOOP 1/4"));
+    assert(!strcmp(br_punch_mode_name(BR_PUNCH_ECHO, 1u), "ECHO 1/16"));
+    assert(!strcmp(br_punch_mode_name(BR_PUNCH_ECHO, 3u), "ECHO DOT 1/8"));
+    assert(!strcmp(br_punch_mode_name(BR_PUNCH_FILTER, 1u), "FILTER HP"));
+    assert(!strcmp(br_punch_mode_name(BR_PUNCH_FILTER, 3u), "FILTER HP SWP"));
+    assert(!strcmp(br_punch_mode_name(BR_PUNCH_TREM, 1u), "TREM 1/8"));
     /* Without shift every key is an ordinary note. */
     assert(!br_punch_key(&s, 1u, 1u) && !br_punch_key(&s, 1u, 0u));
     assert(s.active == BR_PUNCH_NONE);
@@ -86,6 +116,64 @@ int main(void)
             br_punch_process(&d, &c, BR_PUNCH_FILTER, buf, 256u, quarter);
         }
         assert(buf[300] > -3000 && buf[300] < 3000);               /* LP removes the fast square */
+    }
+    /* The live mode replaces only the running effect's field. */
+    {
+        br_punch_cfg_t c = BR_PUNCH_CFG_DEFAULTS, l;
+        l = br_punch_live_cfg(&c, BR_PUNCH_TREM, 3u);
+        assert(l.trem_rate == 3u && l.loop_len == c.loop_len && l.echo_time == c.echo_time && l.filter_shape == c.filter_shape);
+        l = br_punch_live_cfg(&c, BR_PUNCH_FILTER, 3u); assert(l.filter_shape == 3u && l.trem_rate == c.trem_rate);
+        l = br_punch_live_cfg(&c, BR_PUNCH_NONE, 3u); assert(!memcmp(&l, &c, sizeof c));
+        assert(br_punch_cfg_mode(&c, BR_PUNCH_ECHO) == c.echo_time);
+    }
+    /* TREM 1/16 chops at twice the rate of 1/8, and a mode change mid-run neither resets the phase nor the gain. */
+    {
+        br_punch_cfg_t c = BR_PUNCH_CFG_DEFAULTS;
+        br_punch_dsp_t d; int32_t buf[512];
+        const uint32_t quarter = 22050u;
+        uint32_t edges[2];
+        c.trem_depth = 31u;
+        for (uint32_t t = 0u; t < 2u; ++t) {
+            uint32_t was = 1u;
+            edges[t] = 0u;
+            memset(&d, 0, sizeof d);
+            c.trem_rate = t ? 2u : 1u;
+            for (uint32_t block = 0u; block < 4u * quarter / 256u; ++block) {
+                for (uint32_t i = 0u; i < 512u; ++i) buf[i] = 10000;
+                br_punch_process(&d, &c, BR_PUNCH_TREM, buf, 256u, quarter);
+                uint32_t high = buf[255u * 2u] > 5000;
+                if (high != was) ++edges[t];
+                was = high;
+            }
+        }
+        assert(edges[1] > edges[0] + edges[0] / 2u);
+        memset(&d, 0, sizeof d); c.trem_rate = 1u;
+        for (uint32_t block = 0u; block < 30u; ++block) {
+            for (uint32_t i = 0u; i < 512u; ++i) buf[i] = 10000;
+            br_punch_process(&d, &c, BR_PUNCH_TREM, buf, 256u, quarter);
+        }
+        {
+            uint32_t phase = d.phase; int32_t gain = d.gain_q15;
+            c.trem_rate = 2u;
+            for (uint32_t i = 0u; i < 512u; ++i) buf[i] = 10000;
+            br_punch_process(&d, &c, BR_PUNCH_TREM, buf, 256u, quarter);
+            assert(d.phase == phase + 256u && d.last == BR_PUNCH_TREM);
+            (void)gain;
+        }
+        /* Filter sweep keeps its progress and echo keeps its line when only the mode changes. */
+        memset(&d, 0, sizeof d); c.filter_shape = 2u; c.filter_amount = 31u;
+        for (uint32_t block = 0u; block < 10u; ++block) {
+            for (uint32_t i = 0u; i < 512u; ++i) buf[i] = 10000;
+            br_punch_process(&d, &c, BR_PUNCH_FILTER, buf, 256u, quarter);
+        }
+        {
+            uint32_t sweep = d.sweep;
+            assert(sweep > 0u);
+            c.filter_shape = 3u;
+            for (uint32_t i = 0u; i < 512u; ++i) buf[i] = 10000;
+            br_punch_process(&d, &c, BR_PUNCH_FILTER, buf, 256u, quarter);
+            assert(d.sweep >= sweep);
+        }
     }
     /* Echo: an impulse comes back after one note value, quieter, and repeats. */
     {

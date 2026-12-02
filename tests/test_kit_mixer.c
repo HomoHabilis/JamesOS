@@ -87,9 +87,9 @@ int main(void) {
     tap_button(BTN_OCT_DOWN); tap_button(BTN_OCT_UP);
     assert(!br_kit_mute_mask && !br_kit_solo_mask);
 
-    /* Actual fresh-hit audio through all four kit engines and every lane. */
-    static const uint32_t kits[]={BR_KIT_BRAIDS,BR_KIT_PLAITS,BR_KIT_808,BR_KIT_909};
-    for (uint32_t k=0;k<4u;k++) for (uint32_t lane=0;lane<BR_DRUM_LANES;lane++) {
+    /* Actual fresh-hit audio through the kit engine and every lane. */
+    static const uint32_t kits[]={BR_KIT_PLAITS};
+    for (uint32_t k=0;k<1u;k++) for (uint32_t lane=0;lane<BR_DRUM_LANES;lane++) {
         uint64_t active=render_hit(kits[k],lane,0u);
         uint64_t muted=render_hit(kits[k],lane,1u);
         uint64_t excluded=render_hit(kits[k],lane,2u);

@@ -18,7 +18,7 @@ with (out / 'compile.log').open('w') as log:
     objects = sorted((ROOT / 'build/host/braids').glob('*.o')) + sorted((ROOT / 'build/host/plaits_reference').glob('*.o'))
     if not objects:
         raise RuntimeError('Host DSP objects missing; run without --reuse-dsp')
-    flags = [*FLAGS, '-DBR_MODEL_MOD_EXPERIMENT=1']
+    flags = [*FLAGS, '-DBR_MODEL_MOD=1']
     planner = out / 'planner.o'
     subprocess.run(['cc', *flags, '-c', 'firmware/src/audio_fixed8_plan_unit.c', '-o', str(planner)], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
     exe = out / 'test_model_modulation'

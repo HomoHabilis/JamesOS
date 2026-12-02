@@ -1,7 +1,7 @@
 /* Host-only experimental integration through the actual sequencer render. */
 #define DINGHY_HOST 1
-#define BR_MIDI_CLOCK_EXPERIMENT 1
-#define FM1_PATTERN_AUDIO_IRQ_PROTOTYPE 1
+#define BR_MIDI_CLOCK 1
+#define FM1_PATTERN_AUDIO_IRQ 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
 #undef main
@@ -85,10 +85,12 @@ static void submit(unsigned slot)
 }
 static void force_internal_bar(void)
 {
-    uint32_t q = br_tempo_quarter_frames();
+    /* A bar line inside the next block: the block that holds it consumes it (the swap is applied
+     * before that block's steps), unless the foreground holds the claim. */
+    uint32_t q = br_tempo_quarter_frames(), bars = br_pattern_irq_bar_count();
     assert(q > BR_BLOCK);
     br_global_beat = 3u; br_metro_frames = q - BR_BLOCK / 2u;
-    render(); assert(br_pattern_host_due);
+    render(); assert(!br_pattern_host_due && br_pattern_irq_bar_count() == bars + 1u);
     render(); assert(!br_pattern_host_due);
 }
 int main(void)
@@ -137,7 +139,7 @@ int main(void)
       br_global_beat = 3u; br_metro_frames = q - BR_BLOCK / 2u;
       render(); render();
       assert(br_pattern_host_snapshot == NULL && br_pattern_host_due);
-      assert(br_pattern_irq_late_count() == 1u);
+      assert(br_pattern_irq_late_count() == 2u);   /* the bar-line block and the one after it both waited */
       br_pattern_irq_foreground_release(); render(); }
     assert(br_pattern_host_snapshot == &staged && br_pattern_host_bars == 2u);
     for (unsigned p = 0; p < BR_SYNTH_PARTS; ++p) assert(br_seq_note[p] == 50u + p);
@@ -156,7 +158,7 @@ int main(void)
     finish_handoff();
 
     /* External clock's bar is measured in pulses from Start, independent of
-     * per-track lengths; the switch occurs in the first following block. */
+     * per-track lengths; the switch occurs in the block that reaches it. */
     setup();
     memset(&br_clock_experiment, 0, sizeof br_clock_experiment);
     br_clock_experiment.enabled = 1u;
@@ -170,7 +172,8 @@ int main(void)
       br_midi_apply_transport(0xFBu); assert(br_playing);
       assert(br_pattern_host_clock.next_q16 == deadline); }
     br_clock_experiment.phase_q16 = FM1_PATTERN_BAR_PULSES_Q16 - 1u;
-    render(); assert(br_pattern_host_due && br_pattern_host_snapshot == NULL);
+    /* The block that reaches the bar deadline applies the switch itself. */
+    render(); assert(!br_pattern_host_due && br_pattern_host_snapshot == &staged);
     br_clock_experiment.phase_q16 = FM1_PATTERN_BAR_PULSES_Q16 + 100u;
     render();
     assert(br_pattern_host_snapshot == &staged && br_pattern_host_bars == 1u);

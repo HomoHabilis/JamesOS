@@ -113,8 +113,7 @@ static void convert(br_session_v17_t *s)
         const uint8_t *pc = b + PART(3) + 22;
         if (pc[0] == 0x50u && pc[3] < 0x80u) {
             uint32_t v = (uint32_t)pc[2] | (uint32_t)pc[3] << 8;
-            s->kit.punch_loop_len = pc[1] & 3u; s->kit.punch_echo_time = (pc[1] >> 2) & 3u;
-            s->kit.punch_filter_shape = (pc[1] >> 4) & 3u; s->kit.punch_trem_rate = (pc[1] >> 6) & 3u;
+            /* pc[1] held the punch modes: dead since the punch keys pick the mode live, and not saved. */
             s->kit.punch_echo_feedback = v & 31u; s->kit.punch_filter_amount = (v >> 5) & 31u;
             s->kit.punch_trem_depth = (v >> 10) & 31u;
         }

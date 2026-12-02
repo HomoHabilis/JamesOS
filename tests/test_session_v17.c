@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "instrument_session_v17.h"
+#include "smk37_play_save.h"
 
 static int failures;
 #define CHECK(c, ...) do { if (!(c)) { ++failures; if (failures < 40) { \
@@ -169,7 +170,7 @@ static void print_doc(FILE *o)
     index_fields();
     for (i = 0u; i < field_count; ++i) if (is_spare(&fields[i])) spares[fields[i].sec]++;
     for (i = 0u; i < BR_V17_ROW_COUNT; ++i) rows += br_v17_rows[i].range != BR_V17_R_SPARE;
-    fprintf(o, "# Session format v20 byte map\n\n");
+    fprintf(o, "# Session format v22 byte map\n\n");
     fprintf(o, "Generated from `firmware/src/instrument_session_v17.h` by `python3 tests/run_session_v17.py --write-doc`;\n");
     fprintf(o, "the host test fails if this file and the table differ. Little-endian. Do not edit by hand.\n\n");
     fprintf(o, "Total **%u B** (limit %u B, %u B headroom). %u settings (%u table rows without spares), %u spare bytes.\n\n",
@@ -186,6 +187,22 @@ static void print_doc(FILE *o)
     fprintf(o, "Version 20 stores each synth track's LPG gate length in bits 3–7 of its voice-mode byte.\n"
                "Zero is OFF; 1–31 select timed gates. Versions 17–19 migrate with gate length OFF.\n"
                "Older firmware rejects v20, preventing silent loss of the new setting.\n\n");
+    fprintf(o, "Version 21 stores the SMK-37 play settings in the last two KIT bytes, `play_a` and `play_b`\n"
+               "(packing: `firmware/src/smk37_play_save.h`). `play_a`: bits 0-2 wheel target (0-7), bit 3 pads (0 PUNCH,\n"
+               "1 DRUMS), bit 4 chord on, bit 5 key on, bit 6 scale (0 major, 1 minor), bit 7 tonic bit 3. `play_b`: bits 0-4\n"
+               "voicing as a 25-value cycle (0..12 stay 0..12, -12..-1 become 13..24), bits 5-7 tonic bits 0-2 (tonic 0-11).\n"
+               "All-zero bytes are the defaults (FILTER wheel, PUNCH pads, chord off, key off, C, major, voicing 0); an\n"
+               "invalid tonic or voicing decodes to its default and counts a clamp. Versions 17-20 read these bytes as\n"
+               "absent: the settings take their defaults and a non-zero byte counts as a clamp. The FM-1 writes zero and\n"
+               "ignores them. Older firmware rejects v21.\n\n");
+    fprintf(o, "Version 22 turns the four KIT bytes that held the punch modes (loop length, echo time, filter shape,\n"
+               "tremolo rate; dead since the punch keys pick the mode live) into `chord_style` (0 SIMPLE, 1 ADVANCED,\n"
+               "2 FREE), `chord_ext_add` (0 PLAY CHORD, 1 ADD NOTE), `chord_secrets` (0 OFF, 1 SIMPLE, 2 ALL) and one spare\n"
+               "byte. `play_a` and `play_b` are unchanged. Zero is the default for all three. Versions 17-21 ignore those\n"
+               "four bytes (old punch modes 0-3 are legitimate there): the settings take their defaults and nothing counts as\n"
+               "a clamp. The punch mode fields are no longer saved and keep their compiled defaults. In a v22 record an\n"
+               "out-of-range byte decodes to 0 and counts a clamp. The FM-1 writes zero and ignores the bytes. Older\n"
+               "firmware rejects v22.\n\n");
     fprintf(o, "Rules: magic/version/lengths are structural (record rejected). A reader skips unknown sections, bytes after the\n"
                "last section and the tail of a section longer than it knows; fields beyond a shorter section take their\n"
                "defaults; TRACKS is four equal track blocks (stride = len / 4). Out-of-range values are clamped and counted.\n"
@@ -588,6 +605,92 @@ static void fuzz(uint32_t iterations)
     }
 }
 
+/* v22: chord_style, chord_ext_add, chord_secrets take the place of the four dead punch-mode bytes. Versions 21
+ * and older ignore those bytes (old punch modes 0..3 are legitimate there): defaults, no clamp. */
+static void test_v22_chord(void)
+{
+    uint32_t kit = section_payload_at[BR_V17_SEC_KIT], at, n = 0u, st, ex, se, p, v, ec, dc;
+    static const uint8_t play[3][2] = { {0u, 0u}, {0x5du, 0x93u}, {0xffu & 0x7fu, 0x18u} };   /* default, mixed, valid mixed */
+    CHECK(BR_V17_KIT_BYTES == 44u, "kit bytes");
+    at = kit + 14u;   /* voice_choice 4, lane_level 4, lane_mute 4, kit_gate, drum_snap: then the four former punch-mode bytes */
+    for (st = 0u; st < 3u; ++st) for (ex = 0u; ex < 2u; ++ex) for (se = 0u; se < 3u; ++se) for (p = 0u; p < 3u; ++p) {
+        br_v17_defaults(&sa);
+        sa.kit.chord_style = (int16_t)st; sa.kit.chord_ext_add = (int16_t)ex; sa.kit.chord_secrets = (int16_t)se;
+        sa.kit.play_a = play[p][0]; sa.kit.play_b = play[p][1];
+        ec = dc = 0u;
+        CHECK(br_v17_encode(&sa, buf, sizeof buf, &ec) == BR_V17_TOTAL_LEN && !ec && buf[4] == 22u, "v22 encode");
+        CHECK(buf[at] == st && buf[at + 1u] == ex && buf[at + 2u] == se && buf[at + 3u] == 0u, "v22 chord bytes on the wire");
+        CHECK(br_v17_decode(buf, BR_V17_TOTAL_LEN, &sb, &dc) == 0 && !dc && same(&sa, &sb), "v22 chord round trip");
+        ++n;
+    }
+    CHECK(n == 54u, "v22 combinations");
+    /* v17..v21 records with the old punch modes (0..3 each, plus the spare) in those bytes */
+    for (v = 17u; v <= 21u; ++v) for (p = 0u; p < 4u; ++p) {
+        br_v17_defaults(&sa); sa.kit.play_a = v >= 21u ? 0x35u : 0; sa.kit.play_b = v >= 21u ? 0x41u : 0;
+        br_v17_encode(&sa, buf, sizeof buf, NULL); buf[4] = (uint8_t)v;
+        buf[at] = (uint8_t)p; buf[at + 1u] = (uint8_t)((p + 1u) & 3u); buf[at + 2u] = (uint8_t)((p + 2u) & 3u); buf[at + 3u] = (uint8_t)((p + 3u) & 3u);
+        dc = 0u;
+        CHECK(br_v17_decode(buf, BR_V17_TOTAL_LEN, &sb, &dc) == 0 && dc == 0u, "v%u old punch modes count nothing (dc %u)", (unsigned)v, (unsigned)dc);
+        CHECK(sb.kit.chord_style == 0 && sb.kit.chord_ext_add == 0 && sb.kit.chord_secrets == 0, "v%u chord defaults", (unsigned)v);
+        CHECK(sb.kit.play_a == (v >= 21u ? 0x35 : 0) && sb.kit.play_b == (v >= 21u ? 0x41 : 0), "v%u play bytes", (unsigned)v);
+    }
+    /* v22: an out-of-range byte clamps to the field's range, counted once */
+    for (p = 0u; p < 3u; ++p) {
+        br_v17_defaults(&sa); br_v17_encode(&sa, buf, sizeof buf, NULL);
+        buf[at + p] = p == 1u ? 2u : 3u; dc = 0u;
+        CHECK(br_v17_decode(buf, BR_V17_TOTAL_LEN, &sb, &dc) == 0 && dc == 1u, "v22 bad chord byte %u counts", (unsigned)p);
+        CHECK((p == 0u ? sb.kit.chord_style : p == 1u ? sb.kit.chord_ext_add : sb.kit.chord_secrets) == (p == 1u ? 1 : 2), "v22 bad chord byte %u clamps", (unsigned)p);
+    }
+}
+
+/* v21: play_a / play_b are the last two KIT bytes; versions 20 and older read them as absent. */
+static void test_v22_chord(void);
+static void test_v21_play(void)
+{
+    uint32_t kit = section_payload_at[BR_V17_SEC_KIT] + BR_V17_KIT_BYTES - 2u, n = 0u, w, d, c, k, t, scl, ec, dc, p;
+    static const int8_t voicing[3] = { -12, 0, 12 };
+    CHECK(BR_V17_VERSION == 22u && BR_V21_VERSION == 21u && BR_V20_VERSION == 20u, "versions");
+    CHECK(br_v17_rows[BR_V17_ROW_COUNT - 2].count == 1u && br_v17_ranges[br_v17_rows[BR_V17_ROW_COUNT - 1].range].max == 255, "play rows are last");
+    for (w = 0u; w < 8u; ++w) for (d = 0u; d < 2u; ++d) for (c = 0u; c < 2u; ++c) for (k = 0u; k < 2u; ++k)
+    for (t = 0u; t < 12u; ++t) for (scl = 0u; scl < 2u; ++scl) for (p = 0u; p < 3u; ++p) {
+        br_play_settings_t ps, back;
+        uint8_t a, b;
+        br_play_defaults(&ps);
+        ps.wheel_target = (uint8_t)w; ps.pad_drums = (uint8_t)d; ps.chord_on = (uint8_t)c; ps.key_enabled = (uint8_t)k;
+        ps.tonic = (uint8_t)t; ps.scale = (uint8_t)scl; ps.voicing = voicing[p];
+        br_play_pack(&ps, &a, &b, NULL);
+        br_v17_defaults(&sa); sa.kit.play_a = a; sa.kit.play_b = b;
+        sa.voice_extra[1][0] = 77u; sa.voice_extra[1][1] = 2u; sa.voice_extra[1][2] = 1u; sa.voice_extra[1][3] = 9u;
+        ec = dc = 0u;
+        CHECK(br_v17_encode(&sa, buf, sizeof buf, &ec) == BR_V17_TOTAL_LEN && !ec && buf[4] == 22u, "v22 encode of a v21 play record");
+        CHECK(buf[kit] == a && buf[kit + 1u] == b, "v21 play bytes on the wire");
+        CHECK(br_v17_decode(buf, BR_V17_TOTAL_LEN, &sb, &dc) == 0 && !dc && same(&sa, &sb), "v21 play round trip");
+        br_play_defaults(&back);
+        br_play_unpack((uint8_t)sb.kit.play_a, (uint8_t)sb.kit.play_b, &back, NULL);
+        CHECK(!memcmp(&back, &ps, sizeof ps), "v21 play unpack");
+        CHECK(sb.voice_extra[1][0] == 77u && sb.voice_extra[1][3] == 9u && sb.voice_extra[0][0] == 0u, "v19/v20 voice bytes unchanged beside play bytes");
+        ++n;
+    }
+    CHECK(n == 8u * 2u * 2u * 2u * 12u * 2u * 3u, "v21 combinations");
+    /* a v20 or older record: the bytes are absent (defaults), non-zero ones count as clamps, voice bytes still decode */
+    for (p = 17u; p <= 20u; ++p) {
+        br_v17_defaults(&sa); sa.kit.play_a = 0x55; sa.kit.play_b = 0xaa;
+        sa.voice_extra[2][0] = 40u; sa.voice_extra[2][1] = 2u; sa.voice_extra[2][2] = 1u; sa.voice_extra[2][3] = p == 20u ? 15u : 0u;
+        br_v17_encode(&sa, buf, sizeof buf, NULL); buf[4] = (uint8_t)p;
+        dc = 0u;
+        CHECK(br_v17_decode(buf, BR_V17_TOTAL_LEN, &sb, &dc) == 0, "v%u decode", (unsigned)p);
+        CHECK(sb.kit.play_a == 0 && sb.kit.play_b == 0, "v%u play defaults", (unsigned)p);
+        CHECK(dc == 2u, "v%u clamps %u", (unsigned)p, (unsigned)dc);
+        if (p >= 19u) CHECK(sb.voice_extra[2][0] == 40u && sb.voice_extra[2][1] == 2u && sb.voice_extra[2][2] == 1u &&
+                            sb.voice_extra[2][3] == (p == 20u ? 15u : 0u), "v%u voice bytes", (unsigned)p);
+        br_v17_defaults(&sa); br_v17_encode(&sa, buf, sizeof buf, NULL); buf[4] = (uint8_t)p; dc = 0u;
+        CHECK(br_v17_decode(buf, BR_V17_TOTAL_LEN, &sb, &dc) == 0 && sb.kit.play_a == 0 && sb.kit.play_b == 0, "v%u zero bytes", (unsigned)p);
+        if (p >= 19u) CHECK(dc == 0u, "v%u zero bytes count nothing", (unsigned)p);
+    }
+    br_v17_defaults(&sa); br_v17_encode(&sa, buf, sizeof buf, NULL); buf[4] = 23u;
+    CHECK(br_v17_decode(buf, BR_V17_TOTAL_LEN, &sb, NULL) == BR_V17_ERR_VERSION, "v23 rejected");
+}
+
 int main(int argc, char **argv)
 {
     uint32_t oor, trunc, unk, structural, iterations = 100000u;
@@ -634,6 +737,8 @@ int main(int argc, char **argv)
     CHECK(br_v17_decode(buf,BR_V17_TOTAL_LEN,&sb,NULL)==0, "legacy decode");
     for (uint32_t t=0; t<BR_V17_TRACKS; ++t)
         CHECK(sb.patch[t][0][0]==8 && sb.patch[t][0][1]==2 && sb.patch[t][0][2]==-52 && sb.patch[t][0][3]==1, "legacy global route migration track %u",t);
+    test_v21_play();
+    test_v22_chord();
     oor = test_out_of_range();
     trunc = test_truncation();
     unk = test_unknown();

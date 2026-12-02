@@ -48,7 +48,7 @@ def migrate(backup, output):
                 with tempfile.TemporaryDirectory(prefix='jamesos-current-check-') as td:
                     temp=Path(td); envelope=temp/'current.fmp'; encoded=temp/'validated.psc'; helper=temp/'validator'
                     envelope.write_bytes(raw)
-                    built=subprocess.run(['cc','-std=c11','-O1','-DBR_PATTERN_BANK_EXPERIMENT=1','-DBR_MODEL_MOD_EXPERIMENT=1',
+                    built=subprocess.run(['cc','-std=c11','-O1','-DBR_PATTERN_BANK=1','-DBR_MODEL_MOD=1',
                         '-Ifirmware/src','-Ifirmware/gen','tools/project_v4_validate_encode.c',
                         'firmware/src/pattern_project.c','firmware/src/pattern_bank.c',
                         'firmware/src/pattern_storage_codec.c','firmware/src/pattern_song.c','-o',str(helper)],

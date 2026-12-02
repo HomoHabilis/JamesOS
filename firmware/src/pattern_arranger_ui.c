@@ -128,12 +128,72 @@ static void br_arr_result(int r)
     if (r == FM1_ARR_FULL) br_message("SONG FULL: 64");
     else if (r == FM1_ARR_OVERLAP) br_message("LOOPS OVERLAP");
 }
+/* The BLOCK screen (ARRANGE view, second screen; SEQ steps between the two): the cursor block's
+ * mutes, fill span and the two SONG values. With blocks selected the knobs set them all. */
+#define BR_ARR_BLOCK (BR_ARR_VIEW && br_ui.screen[BR_PAGE_PS] == 1u)
+static const uint8_t br_arr_mute_set[4] = {0u, 0x78u, 0x07u, 0x7Fu};   /* NONE, DRUMS, SYNTHS, ALL */
+static unsigned br_arr_on_block(void)
+{ return !br_arr_gap() && br_arr_at() < br_ps_state.song_length; }
+static void br_arr_block_set(unsigned field, unsigned value)
+{
+    unsigned a, b;
+    if (!br_arr_range(&a, &b)) a = b = br_arr_at();
+    for (; a <= b; ++a) (void)fm1_arr_set_block(&br_ps_state, a, field, value);
+}
+static void br_arr_block_control(uint32_t k, br_control_t *c)
+{
+    static const char *const label[4] = {"MUTES", "FILL", "SONG A", "SONG B"};
+    static const char *const fill[4] = {"OFF", "LAST BAR", "LAST 2", "LAST 4"};
+    unsigned at = br_arr_at(), value = fm1_arr_get_block(&br_ps_state, at, k);
+    int32_t v[1];
+    c->label = label[k]; c->text = br_arr_text;
+    if (!br_arr_on_block()) { c->text = "-"; return; }
+    if (k == FM1_ARR_FILL) c->text = fill[value & 3u];
+    else if (k != FM1_ARR_MUTE) { v[0] = (int32_t)value; br_arr_fmt(br_arr_text, "%", v); }
+    else if (!value) c->text = "NONE";
+    else if (value == 0x78u) c->text = "DRUMS";
+    else if (value == 0x07u) c->text = "SYNTHS";
+    else if (value == 0x7Fu) c->text = "ALL";
+    else {                              /* tracks 1 2 3, then drum lanes 1 2 3 4; a dash where it sounds */
+        char *o = br_arr_text;
+        for (unsigned i = 0; i < 7u; ++i) {
+            if (i == 3u) *o++ = ' ';
+            *o++ = value & (1u << i) ? (char)('1' + (i < 3u ? i : i - 3u)) : '-';
+        }
+        *o = 0;
+    }
+}
+static void br_arr_block_turn(uint32_t k, int32_t turn)
+{
+    unsigned at = br_arr_at(), value = fm1_arr_get_block(&br_ps_state, at, k);
+    br_ui.edit_key = BR_PAGE_PS * 256u + 64u + k;
+    br_ui.edit_time = fm1_ms; br_ui.redraw = 1u;
+    if (!br_arr_on_block()) { br_message("NO BLOCK HERE"); return; }
+    if (k == FM1_ARR_MUTE) {            /* the four usual sets; the white keys set any other */
+        int32_t i = 0;
+        while (i < 4 && br_arr_mute_set[i] != value) ++i;
+        i = i == 4 ? (turn > 0 ? 1 : 0) : br_clip(i + (turn > 0 ? 1 : -1), 0, 3);
+        value = br_arr_mute_set[i];
+    } else value = (unsigned)br_clip((int32_t)value + turn, 0, k == FM1_ARR_FILL ? (int32_t)FM1_SONG_FILL_MAX : (int32_t)FM1_SONG_VALUE_MAX);
+    br_arr_block_set(k, value);
+}
+/* A white key on the BLOCK screen: the first seven mute tracks 1 to 3 and drum lanes 1 to 4 (1: taken).
+ * SMK-37: pads 1 to 7 press these keys there (smk_pattern_pad_key) and light as the FM-1's keys do. */
+static uint32_t br_arr_block_key(uint32_t white)
+{
+    if (!BR_ARR_BLOCK || white >= 7u) return 0u;
+    if (!br_arr_on_block()) br_message("NO BLOCK HERE");
+    else br_arr_block_set(FM1_ARR_MUTE, fm1_arr_get_block(&br_ps_state, br_arr_at(), FM1_ARR_MUTE) ^ (1u << white));
+    br_ui.redraw = 1u;
+    return 1u;
+}
 /* br_control for the page: label and text of knob k (no text: no knob there). */
 static void br_arr_control(uint32_t k, br_control_t *c)
 {
     const fm1_pattern_song *s = &br_ps_state;
     unsigned n = s->song_length, at = br_arr_at();
     int32_t v[2];
+    if (BR_ARR_BLOCK) { br_arr_block_control(k, c); return; }
     v[0] = (int32_t)at + 1; v[1] = (int32_t)n;
     c->text = br_arr_text;
     if (k == 3u) {
@@ -161,6 +221,7 @@ static void br_arr_turn(uint32_t k, int32_t turn)
     fm1_pattern_song *s = &br_ps_state;
     unsigned n = s->song_length, at = br_arr_at(), on = !br_arr_gap() && at < n;
     int v;
+    if (BR_ARR_BLOCK) { br_arr_block_turn(k, turn); return; }
     if (k == 3u) {
         unsigned mode = turn > 0 ? FM1_SONG_MODE_SONG : FM1_SONG_MODE_PATTERN;
         if (mode != s->mode && (br_playing || br_arr_start)) {
@@ -233,10 +294,13 @@ static const char *br_arr_hint(void)
 {
     if (!BR_ARR_VIEW) return (fm1_ms >> 12) & 1u ?
         "HOLD [PATTERN KEYS] TO CHAIN" : "[PATTERN KEYS] QUEUE NEXT";
+    if (BR_ARR_BLOCK) return (fm1_ms >> 12) & 1u ? "[SEQ] BACK TO ARRANGE" :
+        BR_PRODUCT_SMK37 ? "[PADS 1-7] MUTE T1-3 D1-4" : "[WHITE KEYS] MUTE T1-3 D1-4";
     if (br_arr_gap() && br_arr_at() < br_ps_state.song_length) return "[PATTERN KEY] INSERT";
     if (!br_ps_state.song_length) return "[PATTERN KEY] INSERT";
     switch ((fm1_ms >> 12) & 3u) {
     case 0u: return "[PATTERN KEY] CHANGE";
+    case 3u: return "[SEQ] BLOCK SETTINGS";
     default: return "[OCT-] + [REC] REMOVE";
     }
 }
@@ -426,10 +490,25 @@ static void br_arr_ribbon(const br_arf_t *f)
             if (k == at && (!f->gap || k == n)) hd_rrect_frame(x + 1, 2, w - 2, 36, 4, C_WHITE);
             if (k < n) {
                 hd_rrect(x + 2, 3, w - 4, 3, 1, k == f->play ? C_WHITE : pc);
+                /* With any mute the top strip is cut in seven (tracks, then drum lanes), dark where muted. */
+                if (s->entry[k].mute && w >= 22)
+                    for (int32_t m = 0; m < 7; ++m) {
+                        int32_t x0 = x + 2 + m * (w - 4) / 7, x1 = x + 2 + (m + 1) * (w - 4) / 7;
+                        hd_rrect(x1 - 1, 3, 1, 3, 0, RGB(8, 9, 10));
+                        if (s->entry[k].mute & (1u << m)) hd_rrect(x0, 3, x1 - x0, 3, 0, RGB(8, 9, 10));
+                    }
                 v[0] = s->entry[k].bars;
                 cx = br_arr_seen(x, w, &cx) >= 50 ? 1 : 0;
                 br_arr_fmt(u, cx ? "% BARS" : "%", v);
                 if (br_arr_seen(x, w, &cx) >= br_widget_text_width(u) + 4) br_arr_centre(cx, 26, u, RGB(190, 198, 202));
+                /* Block settings, as marks along the foot of the card: the fill bars in white at its end;
+                 * with any mute, seven small squares under the top strip (tracks, then drum lanes), dark where muted. */
+                if (s->entry[k].fill) {
+                    int32_t span = 1 << (s->entry[k].fill - 1u), fw;
+                    if (span > (int32_t)s->entry[k].bars) span = (int32_t)s->entry[k].bars;
+                    fw = span * BR_ARR_PX - 4; if (fw > w - 6) fw = w - 6;
+                    if (fw > 0) hd_rrect(x + w - 3 - fw, 33, fw, 2, 0, C_WHITE);
+                }
             }
         }
         if (f->gap && at < n) {

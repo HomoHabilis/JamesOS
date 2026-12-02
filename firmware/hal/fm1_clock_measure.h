@@ -10,7 +10,7 @@
  * include_lib/driver/cpu/wl82/clock_hw.h maps GPCNT module clock to
  * CLK_CON1[6:4], with NULL=0 and HSB=3. No PLL or voltage registers are touched.
  *
- * This deliberately is not wired into the running firmware. It requires a
+ * It requires a
  * quiet main context, a running TIMER4 crystal timebase, disabled GPCNT, and
  * the GPCNT module mux at NULL. All hardware changes are temporary and restored.
  */
@@ -47,6 +47,7 @@
 #define FM1_CM_OSC_HZ        24000000u
 #define FM1_CM_SAMPLE_CYCLES (32u << FM1_CM_CYCLE)
 #define FM1_CM_T4_TIMEOUT_TICKS (20u * 24000u) /* 20 ms at 24 MHz */
+#define FM1_CM_T4_STALL_POLLS 1024u  /* consecutive identical reads of the 24 MHz counter */
 #define FM1_CM_T4_CON_LOW8   0x09u /* run, OSC source, /1 */
 #define FM1_CM_MAIN_SEL_MASK (7u << 6)
 #define FM1_CM_MAIN_SEL_PLL  (7u << 6)
@@ -82,7 +83,8 @@ fm1_clock_measure_once(const fm1_clock_measure_io_t *io,
                        uint32_t *raw_count_out)
 {
     uint32_t irq, old_con, old_mux, start, count = 0u, sys_div;
-    uint32_t timed_out = 0u, started = 0u;
+    uint32_t previous_tick, stalled_polls = 0u, started = 0u;
+    fm1_clock_measure_result_t wait_result = FM1_CM_OK;
     uint32_t setup_con, cleanup_con;
     uint64_t scaled;
 
@@ -123,15 +125,24 @@ fm1_clock_measure_once(const fm1_clock_measure_io_t *io,
     started = 1u;
     io->irq_restore(io->ctx, irq);
 
+    previous_tick = start;
     for (;;) {
         uint32_t con = io->read32(io->ctx, FM1_CM_GPCNT_CON_ADDR);
+        uint32_t now = io->read32(io->ctx, FM1_CM_T4_CNT_ADDR);
         if (con & FM1_CM_CON_PND) {
             count = io->read32(io->ctx, FM1_CM_GPCNT_NUM_ADDR);
+            if (now == start) wait_result = FM1_CM_BAD_T4;
             break;
         }
-        if ((uint32_t)(io->read32(io->ctx, FM1_CM_T4_CNT_ADDR) - start) >=
-            FM1_CM_T4_TIMEOUT_TICKS) {
-            timed_out = 1u;
+        if ((uint32_t)(now - start) >= FM1_CM_T4_TIMEOUT_TICKS) {
+            wait_result = FM1_CM_TIMEOUT;
+            break;
+        }
+        if (now != previous_tick) {
+            stalled_polls = 0u;
+            previous_tick = now;
+        } else if (++stalled_polls == FM1_CM_T4_STALL_POLLS) {
+            wait_result = FM1_CM_BAD_T4;
             break;
         }
     }
@@ -153,8 +164,8 @@ fm1_clock_measure_once(const fm1_clock_measure_io_t *io,
         io->irq_restore(io->ctx, irq);
     }
 
-    if (timed_out)
-        return FM1_CM_TIMEOUT;
+    if (wait_result != FM1_CM_OK)
+        return wait_result;
     if (count == 0u)
         return FM1_CM_BAD_COUNT;
     if (io->read32(io->ctx, FM1_CM_SYS_DIV_ADDR) != sys_div ||

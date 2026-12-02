@@ -31,7 +31,6 @@
     "braids/upstream/braids/digital_oscillator.cc": "O3",
     "braids/upstream/braids/macro_oscillator.cc": "O3",
     "braids/upstream/braids/resources.cc": "O3",
-    "braids/braids_perc_c_api.cc": "O3",
     "plaits/plaits_c_api.cc": "O3",
     "plaits/plaits_kit_c_api.cc": "O3",
     "plaits/upstream/plaits/dsp/chords/chord_bank.cc": "O3",
@@ -79,7 +78,6 @@
     "hal/fm1_fault_diag.c": "Os",
     "loader/loader.c": "Os"
   },
-  "braids_perc_no_jump_tables": false,
   "plaits_cold_tu_os": {
     "selector_path": "firmware/hal/fm1_math_policy.h",
     "selector_name": "FM1_PLAITS_COLD_TU_OS",

@@ -13,7 +13,7 @@ static void br_engine_source_mode_set(uint32_t x) { (void)x; }
 static uint32_t br_engine_source_mode_get(void) { return 0; }
 static void br_audio_source_cost_diagnostic_snapshot(uint32_t out[8]) { memset(out, 0, 32); }
 #endif
-#define BR_MIDI_CLOCK_EXPERIMENT 1
+#define BR_MIDI_CLOCK 1
 #define DINGHY_HOST 1
 #ifdef TEST_SPLIT
 #define BR_SPLIT_AUDIO 1

@@ -12,10 +12,10 @@ from run_drive import FLAGS, ROOT  # noqa: E402
 out = ROOT / 'build/poly-two-cores'
 out.mkdir(parents=True, exist_ok=True)
 fw = ROOT / 'firmware'
-plaits = [fw / 'plaits/plaits_c_api.cc', fw / 'plaits/plaits_kit_c_api.cc']
+plaits = [fw / 'plaits/plaits_c_api.cc', fw / 'plaits_kit/plaits_kit_c_api.cc']
 plaits += sorted((fw / 'plaits/upstream/plaits').rglob('*.cc'))
 plaits += sorted((fw / 'plaits/upstream/stmlib').rglob('*.cc'))
-braids = [fw / 'braids/braids_c_api.cc', fw / 'braids/braids_perc_c_api.cc']
+braids = [fw / 'braids/braids_c_api.cc']
 braids += [fw / 'braids/upstream/braids' / (name + '.cc') for name in
            ('analog_oscillator', 'digital_oscillator', 'macro_oscillator', 'resources')]
 includes = ['-I' + str(fw / p) for p in ('src', 'gen', 'plaits', 'plaits/upstream', 'braids', 'braids/upstream')]

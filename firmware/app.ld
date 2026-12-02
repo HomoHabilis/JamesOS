@@ -25,7 +25,13 @@ SECTIONS
     _rt_load = LOADADDR(.ram_text);
     .ram_audio : { _ra_start = .; KEEP(*(.ram_audio*)) . = ALIGN(4); _ra_end = .; } > RAMTEXT AT > XIP
     _ra_load = LOADADDR(.ram_audio);
-    .data : { . = ALIGN(4); _data_start = .; *(.data*) *(.sdata*) . = ALIGN(4); _data_end = .; } > RAM AT > XIP
+    .data : {
+        . = ALIGN(4); _data_start = .;
+        /* The experimental clock leaf runs before normal RAM initialization.
+         * Keeping it first makes _data_load the source of the early word copy. */
+        _mboot_clock_start = .; KEEP(*(.mboot_clock)) . = ALIGN(4); _mboot_clock_end = .;
+        *(.data*) *(.sdata*) . = ALIGN(4); _data_end = .;
+    } > RAM AT > XIP
     _data_load = LOADADDR(.data);
     .bss (NOLOAD) : { _bss_start = .; KEEP(*(.cpu1_worker_bss.*)) *(.bss*) *(.sbss*) *(COMMON) . = ALIGN(16); _bss_end = .; } > RAM
     .pool (NOLOAD) : { _pool_start = .; *(.pool*) . = ALIGN(4); _pool_end = .; } > POOL
@@ -49,6 +55,9 @@ SECTIONS
     .noinit.end.dual_code (NOLOAD) : { KEEP(*(.noinit.end.dual_code)) } > NOINIT
     .noinit.end.power_read (NOLOAD) : { KEEP(*(.noinit.end.power_read)) } > NOINIT
     .noinit.end.vendor360 (NOLOAD) : { KEEP(*(.noinit.end.vendor360)) } > NOINIT
+    /* Not a retained record: the chord voice's 8 KB working space (instrument_audio.c), after every record
+     * above so none of them moves. Its owner initialises it before use; nothing reads it across a reset. */
+    .noinit.chord_voice (NOLOAD) : { . = ALIGN(8); KEEP(*(.noinit.chord_voice)) } > NOINIT
     _guard0 = 0x01C74000; _ustack_lo = 0x01C74100; _ustack_top = 0x01C7A000;
     _guard1 = 0x01C7A000; _sstack_lo = 0x01C7A100; _sstack_top = 0x01C7C000;
     /DISCARD/ : { *(.comment) *(.note*) }

@@ -1,8 +1,8 @@
 #include <stdint.h>
 #define DINGHY_HOST 1
 #define FM1_PATTERN_V16_ONLY 1
-#define FM1_PATTERN_DEVICE_CANDIDATE 1
-#define BR_PATTERN_SESSION_LOAN_EXPERIMENT 1
+#define FM1_PATTERN_DEVICE 1
+#define BR_PATTERN_SESSION_LOAN 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
 #undef main
@@ -29,24 +29,23 @@ int main(void){static const uint32_t legacy_lengths[]={240,240,900,908,916,920,9
  /* Unknown/truncated settings stay protected and never reset the live take. */
  old=current;old.b[4]=99;assert(!settings_save(&old,sizeof old));memcpy(saved,host_store,sizeof saved);br_load_session();
  assert(br_session_save_blocked()&&br_capture(&after)&&!memcmp(&before,&after,sizeof before)&&!memcmp(saved,host_store,sizeof saved));
- old=current;old.b[br_v17_wire_at(BR_V17_ROW(T, preset),0u,0u)]=BR_KIT_BRAIDS;assert(!br_session_valid(&old));assert(!settings_save(&old,sizeof old));memcpy(saved,host_store,sizeof saved);br_load_session();
+ old=current;old.b[br_v17_wire_at(BR_V17_ROW(T, preset),0u,0u)]=BR_KIT_PLAITS;assert(!br_session_valid(&old));assert(!settings_save(&old,sizeof old));memcpy(saved,host_store,sizeof saved);br_load_session();
  assert(br_session_save_blocked()&&br_capture(&after)&&!memcmp(&before,&after,sizeof before)&&!memcmp(saved,host_store,sizeof saved));
  /* A blank-looking header does not make programmed payload safe to erase. */
  memset(host_store,0,sizeof host_store);host_store_len=0;host_store[100]=0x7e;memcpy(saved,host_store,sizeof saved);br_load_session();
  assert(br_session_save_blocked()&&br_capture(&after)&&!memcmp(&before,&after,sizeof before));br_save_pending=1;br_save_poll();assert(!memcmp(saved,host_store,sizeof saved));
- { void *loaded=0,*pending=0,*undo=0;size_t bytes=0;int exclusive=1;
-   br_undo_valid=1;memset(&br_undo,0x6b,sizeof br_undo);
+ { void *loaded=0,*pending=0;size_t bytes=0;int exclusive=1;
    assert(br_session_save_blocked()&&!br_pattern_session_scratch_blocked());
-   assert(br_pattern_session_loan_acquire(3,test_exclusive,&exclusive,&loaded,&pending,&undo,&bytes));
-   assert(loaded==&br_loaded&&pending==&br_pending_save&&!undo&&bytes==sizeof(br_session_t));
+   assert(br_pattern_session_loan_acquire(3,test_exclusive,&exclusive,&loaded,&pending,&bytes));
+   assert(loaded==&br_loaded&&pending==&br_pending_save&&bytes==sizeof(br_session_t));
    memset(loaded,0xa5,bytes);memset(pending,0x5a,bytes);br_pattern_session_loan_release();
    assert(br_session_save_blocked()&&!memcmp(saved,host_store,sizeof saved));
    assert(br_capture(&after)&&!memcmp(&before,&after,sizeof before));
-   assert(!br_pattern_session_loan_acquire(4,test_exclusive,&exclusive,&loaded,&pending,&undo,&bytes));
+   assert(!br_pattern_session_loan_acquire(4,test_exclusive,&exclusive,&loaded,&pending,&bytes));
    br_legacy_migration_pending=1;assert(br_pattern_session_scratch_blocked());
-   assert(!br_pattern_session_loan_acquire(3,test_exclusive,&exclusive,&loaded,&pending,&undo,&bytes));
+   assert(!br_pattern_session_loan_acquire(3,test_exclusive,&exclusive,&loaded,&pending,&bytes));
    br_legacy_migration_pending=0;br_save_pending=1;
-   assert(!br_pattern_session_loan_acquire(3,test_exclusive,&exclusive,&loaded,&pending,&undo,&bytes));
+   assert(!br_pattern_session_loan_acquire(3,test_exclusive,&exclusive,&loaded,&pending,&bytes));
    br_save_poll();assert(br_session_save_blocked()&&!memcmp(saved,host_store,sizeof saved));
  }
  puts("v16-only restore, protected settings and project scratch passed");return 0;}

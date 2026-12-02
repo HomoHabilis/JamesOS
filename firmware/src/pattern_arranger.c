@@ -80,6 +80,9 @@ static void br_chain_tick(void)
 }
 #endif
 
+static uint32_t br_song_word(const fm1_song_state *st)
+{ return st->mute | (uint32_t)st->fill << 7 | (uint32_t)st->song_a << 8 | (uint32_t)st->song_b << 16 | (uint32_t)st->end << 31; }
+
 BR_ARR_SIZE int br_arranger_play(unsigned block)
 {
     fm1_pattern_song *s = &br_ps_state;
@@ -111,8 +114,20 @@ BR_ARR_SIZE static void br_arranger_edge(int masked)
         }
         (void)fm1_arr_begin(s, block);
         br_arr_seen_bars = br_pattern_irq_bar_count(); br_arr_start = 0u;
+        {
+            /* The first block's state goes with the start: audio takes it before the first step
+             * (a masked start is seen by audio in its very next block). */
+            fm1_song_state st;
+            fm1_arr_state_now(s, &st);
+            br_song_next = br_song_word(&st); br_song_take = 1u;
+        }
     }
-    if (!br_playing && br_arr_was_playing && s->song_enabled) fm1_arr_halt(s);
+    if (!br_playing && br_arr_was_playing && s->song_enabled) {
+        /* Audio stops the transport itself on the song's last bar line (the end bit of the block
+         * state, instrument_audio.c): finish the playhead as the foreground's own stop does. */
+        if (br_song_live & 0x80000000u) { (void)fm1_arr_bar(s); br_message("SONG END"); br_ui.redraw = 1u; }
+        if (s->song_enabled) fm1_arr_halt(s);
+    }
     br_arr_was_playing = (uint8_t)br_playing;
 }
 
@@ -128,7 +143,28 @@ static const void *volatile br_arranger_link_all[] = {
 #endif
 /* Each input pass, with the audio foreground claim held: bar lines cannot be
  * consumed between reading the count and queueing the next pattern. */
+/* Keep the audio side's block state (br_song_next, instrument_audio.c) in step with the playhead:
+ * the state of the next bar waits for the bar line; a difference now (song start, an edit of the
+ * playing block, the song ending) is handed over at once. */
+BR_ARR_SIZE static void br_song_sync(void)
+{
+    fm1_song_state st;
+    uint32_t now;
+    if (br_song_take) return;                 /* audio has not taken the last hand-over yet */
+    if (br_song_ahead && br_playing) return;  /* audio took the next bar's state on the bar line; the count follows */
+    fm1_arr_state_now(&br_ps_state, &st);
+    now = br_playing ? br_song_word(&st) : 0u;
+    if (br_song_live != now) { br_song_next = now; br_song_take = 1u; return; }
+    fm1_arr_state_next(&br_ps_state, &st);
+    br_song_next = br_playing ? br_song_word(&st) : 0u;
+}
+static void br_arranger_tick_playhead(void);
 BR_ARR_SIZE static void br_arranger_tick(void)
+{
+    br_arranger_tick_playhead();
+    br_song_sync();
+}
+BR_ARR_SIZE static void br_arranger_tick_playhead(void)
 {
     fm1_pattern_song *s = &br_ps_state;
     uint32_t bars;

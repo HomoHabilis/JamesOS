@@ -13,18 +13,36 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: ./.github/actions/host-tests
 
   firmware:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - id: build
         uses: ./.github/actions/build-firmware
         with:
-          product: FM-1_9262149
+          product: FM-1_9269999   # test builds only; releases start at FM-1_9263600
       - uses: actions/upload-artifact@v4
         with:
           name: jamesos-firmware-test
-          path: ${{ steps.build.outputs.package }}
+          path: |
+            ${{ steps.build.outputs.package }}
+            ${{ steps.build.outputs.move }}
+            ${{ steps.build.outputs.v16 }}
           if-no-files-found: error
+      - name: Show the audited shift-register listings
+        if: failure()
+        shell: bash
+        run: |
+          for s in $(find build -name dinghy.s); do
+            echo "== $s"
+            for f in fm1__sr_bit fm1__sr_latch fm1_input_tick; do
+              awk -v f="$f" '$0 ~ "^"f":" {p=1} p {print} p && $0 ~ "\\.size[ \t]+"f {p=0}' "$s"
+            done
+          done
+

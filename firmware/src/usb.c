@@ -2,17 +2,14 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* USB full-speed device on USB0: a class-compliant USB-MIDI interface.
  * All SIE traffic happens in usb_poll(), called from the TIMER5 ISR at 2 kHz,
- * so INDEX is never shared and no USB IRQ is needed. MIDI in goes to a ring
- * the audio ISR drains; MIDI out comes from a ring the audio ISR fills.
+ * so INDEX is never shared and no USB IRQ is needed.
  * SysEx F0 22 24 35 7D F7 (soft key) asks the main loop to enter UBOOT.
  * VID 0x1209 / PID 0x0001 is the pid.codes test id.
  * FELUCCA_CDC=1 adds a CDC-ACM serial function (IAD composite: EP2 notify,
- * EP3 bulk data) for the console in console.c.
+ * EP3 bulk data).
  * FELUCCA_UAC=1 adds a USB audio input (UAC1, class compliant): the master
  * output as 16-bit stereo on an isochronous asynchronous IN
- * endpoint (EP4), so a computer can record the FM-1 over the cable. audio.c
- * fills a ring (uac_render_start, uac_tap); uac_service sends one packet per
- * USB frame from the TIMER5 ISR, nested in the render too (main.c). The
+ * endpoint (EP4), so a computer can record the FM-1 over the cable. The
  * update loader leaves both off: MIDI only.
  * Standard-rate builds offer 44.1 kHz and, when enabled, 48 kHz USB capture.
  * The native48 profile advertises only 48 kHz and taps its render directly,
@@ -36,11 +33,6 @@
 #define FELUCCA_UAC_48K 1
 #endif
 #if !FELUCCA_UAC
-#undef FELUCCA_UAC_48K
-#define FELUCCA_UAC_48K 0
-#endif
-#if FM1_NATIVE_OUTPUT_32K || FM1_NATIVE_OUTPUT_48K
-/* Native-rate profiles advertise their direct render rate only. */
 #undef FELUCCA_UAC_48K
 #define FELUCCA_UAC_48K 0
 #endif
@@ -80,24 +72,10 @@ static struct {
  * so long renders do not reuse a stale pre-render fill value. The ring keeps a larger startup and
  * steady-state cushion for phase variation and clock drift. */
 #define UA_N 1024u               /* ring, frames (16-bit L | R << 16); a power of two */
-#if FM1_NATIVE_OUTPUT_32K
-#define UA_PRIME 256u            /* 8 ms at 32 kHz */
-#define UA_LO 224u               /* 7 ms */
-#define UA_HI 288u               /* 9 ms */
-#define UAC_RATE 32000u
-#define UA_MAXF 33u              /* 32 frames plus one-frame asynchronous correction */
-#elif FM1_NATIVE_OUTPUT_48K
-#define UA_PRIME 352u            /* silence ahead of the first rendered frame */
-#define UA_LO 320u               /* packet-time occupancy band */
-#define UA_HI 384u
-#define UAC_RATE 48000u
-#define UA_MAXF 49u              /* 48 frames plus one-frame asynchronous correction */
-#else
 #define UA_PRIME 352u            /* silence ahead of the first rendered frame */
 #define UA_LO 320u               /* packet-time occupancy band */
 #define UA_HI 384u
 #define UAC_RATE 44100u
-#endif
 #if FELUCCA_UAC_48K
 /* 48 kHz: the band also covers a full 256-frame burst after resampling (278..279 frames) */
 #define UA_PRIME48 352u
@@ -106,7 +84,7 @@ static struct {
 #define UA_REND48 ((HALF_FRAMES * 160u + 146u) / 147u)
 #define UA_MAXF 49u              /* frames in the largest packet: 48 + 1 */
 _Static_assert(UA_HI48 + UA_REND48 + UA_MAXF < UA_N, "the ring holds the band, a render and a packet (48 kHz)");
-#elif !FM1_NATIVE_OUTPUT_32K && !FM1_NATIVE_OUTPUT_48K
+#else
 #define UA_MAXF 46u              /* frames in the largest packet */
 #endif
 #define UAC_MAXP (UA_MAXF * 4u)
@@ -177,6 +155,7 @@ static uint8_t sx_frame[640];
 static uint32_t sx_pos;
 static volatile uint32_t sx_frame_len;
 static volatile uint8_t sx_ready, sx_collect, sx_busy;
+static volatile uint16_t sx_dropped;                   /* frames that began while the last one was still held (JCP PING) */
 #define SXQ 64u
 static uint32_t sx_out_q[SXQ];
 static volatile uint32_t so_w, so_r;
@@ -300,12 +279,6 @@ static const uint8_t CFG_DESC[] = {
 };
 typedef char cfg_len_ok[sizeof CFG_DESC == CFG_LEN ? 1 : -1];
 #if FELUCCA_CDC
-/* SLOOP 2.4, after Felucca 1.0.3 (#67): menu USB SERIAL. ON presents the serial console as before (the
- * descriptors above, byte for byte); OFF, the default, presents the device as a FELUCCA_CDC=0 build does: class 0,
- * no IAD, audio + MIDI only (the same bytes: tests/uac_test.c compares them). With the console, macOS 13-15 let
- * Apple's CDC composite driver take the device and the USB audio input never appears. The console is a developer
- * tool; the editor, the installer and the soft key use USB-MIDI. Read once, before usb_start (main.c: the settings
- * are loaded first), so the host sees one device from the start */
 static uint8_t usb_cdc_on;
 static const uint8_t DEV_DESC_PLAIN[18] = {18, 1, 0x10, 0x01, 0, 0, 0, 64, 0x09, 0x12, 0x01, 0x00,
                                            0x00 + 0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K), 0x03, 1, 2, 0, 1};
@@ -456,11 +429,7 @@ static void uac_stream(uint32_t alt)                    /* SET_INTERFACE, config
  * change restarts the stream: silence packets until a render primes the ring. */
 static void uac_rate_set(uint32_t hz)
 {
-#if FM1_NATIVE_OUTPUT_48K
-    uint8_t r48 = (uint8_t)(hz == UAC_RATE);
-#else
     uint8_t r48 = (uint8_t)(FELUCCA_UAC_48K && hz >= (UAC_RATE + 48000u) / 2u);
-#endif
     if (r48 == uac.r48)
         return;
     uac.go = 0;
@@ -605,19 +574,10 @@ static void ep0_service(void)
         uac.rate_sets++;
 #endif
         uac.e0_rx = 0;
-#if FM1_NATIVE_OUTPUT_32K || FM1_NATIVE_OUTPUT_48K
-        if (n < 3u)
-            goto stall;
-        hz = ep0buf[0] | (uint32_t)ep0buf[1] << 8 | (uint32_t)ep0buf[2] << 16;
-        if (hz != UAC_RATE)
-            goto stall;                                /* native profile advertises one rate */
-        uac_rate_set(hz);
-#else
         if (n >= 3u) {
             hz = ep0buf[0] | (uint32_t)ep0buf[1] << 8 | (uint32_t)ep0buf[2] << 16;
             uac_rate_set(hz);
         }
-#endif
         goto ack;
     }
 #endif
@@ -787,6 +747,7 @@ static void sysex_byte(uint8_t b)
         usb.sx_len = 0;
 #if FELUCCA_OTA
         sx_collect = !sx_ready;
+        if (sx_ready && sx_dropped != 0xFFFFu) ++sx_dropped;
         sx_pos = 0;
 #endif
     }
@@ -916,8 +877,6 @@ static void ep1_rx(void)                                /* leaves the packet (NA
 }
 
 #if FELUCCA_OTA
-/* ---- SysEx frames for the main loop (ota.c / editor.c hooks; felucca.c and the
- * update loader supply ota_now_ms / ota_idle) ---- */
 static uint32_t ota_now_ms(void);
 static void ota_idle(void);
 
@@ -962,6 +921,7 @@ static int ota_wire_send(const uint8_t *p, uint32_t n)   /* F0..F7 -> USB-MIDI S
     sx_busy = 0;
     return 0;
 }
+static uint32_t usb_sx_dropped(void) { return sx_dropped; }
 static int ota_frame_get(const uint8_t **p, uint32_t *n)
 {
     if (!sx_ready)
@@ -1095,7 +1055,6 @@ static void ep3_tx(void)                                /* <= 63 bytes per packe
 #endif
 
 #if FELUCCA_UAC
-/* ---- the audio input: audio.c produces (render start, then each block), TIMER5 consumes ---- */
 static __attribute__((noinline)) void uac_render_start(void)   /* audio ISR, before a half buffer renders */
 {
     uac.feed = uac.alt && usb.config && uac.flowing;
@@ -1108,10 +1067,8 @@ static __attribute__((noinline)) void uac_render_start(void)   /* audio ISR, bef
         uac.go = 0;
 #if FELUCCA_UAC_48K
         uac.ring48 = uac.r48;
-#elif FM1_NATIVE_OUTPUT_48K
-        uac.ring48 = 1u;                               /* native48 stream is already at the advertised rate */
 #endif
-#if FELUCCA_UAC_48K || FM1_NATIVE_OUTPUT_48K
+#if FELUCCA_UAC_48K
         if (uac.ring48) {
 #if FELUCCA_UAC_48K
             prime = UA_PRIME48;
@@ -1140,9 +1097,6 @@ static __attribute__((noinline)) void uac_render_start(void)   /* audio ISR, bef
  * taps the block before the MASTER gain clamps it, so the input is clamped
  * here. Retain the output clamp after the 48k FIR, whose sum can exceed the
  * input interval. */
-#ifndef FM1_UAC_INPUT_PRECLIPPED
-#define FM1_UAC_INPUT_PRECLIPPED 0
-#endif
 
 static inline int32_t uac_s16(int32_t v)
 {
@@ -1151,11 +1105,7 @@ static inline int32_t uac_s16(int32_t v)
 
 static inline int32_t uac_input_s16(int32_t v)
 {
-#if FM1_UAC_INPUT_PRECLIPPED
-    return v;
-#else
     return uac_s16(v);
-#endif
 }
 
 #if FELUCCA_UAC_48K

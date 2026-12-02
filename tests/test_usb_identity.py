@@ -8,7 +8,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 src = (root / 'firmware/src/usb.c').read_text()
 strings = src[src.index('static const uint8_t STR0'):src.index('static int get_desc(')]
-config = src[src.index('#define CDC_IF'):src.index('#if FELUCCA_CDC\n/* SLOOP 2.4')]
+config = src[src.index('#define CDC_IF'):src.index('#if FELUCCA_CDC\nstatic uint8_t usb_cdc_on;')]
 descriptor_function = src[src.index('static int get_desc('):src.index('/* ---------------------------------------------------------- the SIE')]
 program = r'''
 #include <assert.h>

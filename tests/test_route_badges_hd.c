@@ -134,8 +134,9 @@ int main(int argc, char **argv)
     br_part[0].mod.route[BR_ROUTES] = (br_route_config_t){BR_SOURCE_ENV, BR_TARGET_MOD, 0, 1u};
     br_part[0].mod.route[BR_ROUTES + 1u] = (br_route_config_t){BR_SOURCE_LFO1, BR_TARGET_REVERB, 0, 1u};
     HD_CHECK(br_control_route_badges(0) == 0u, "br_control_route_badges(0) == 0u");
-    HD_CHECK(br_control_route_badges(1) & BR_BADGE_LFO1, "br_control_route_badges(1) & BR_BADGE_LFO1");
-    HD_CHECK(br_control_route_badges(2) & BR_BADGE_PATCH1, "br_control_route_badges(2) & BR_BADGE_PATCH1");
+    /* Strips in screen order: drive, modulation, delay, reverb. */
+    HD_CHECK(br_control_route_badges(2) & BR_BADGE_LFO1, "br_control_route_badges(2) & BR_BADGE_LFO1");
+    HD_CHECK(br_control_route_badges(1) & BR_BADGE_PATCH1, "br_control_route_badges(1) & BR_BADGE_PATCH1");
     HD_CHECK(br_control_route_badges(3) & BR_BADGE_PATCH2, "br_control_route_badges(3) & BR_BADGE_PATCH2");
     HD_CHECK(br_env_direct_overridden(0), "br_env_direct_overridden(0)");
     br_part[0].mod.route[BR_ROUTES].enabled = 0u;

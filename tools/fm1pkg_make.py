@@ -152,8 +152,12 @@ def flash_image(app, key, *, smk37=False):
     area[0x120 + app_slot:blk] = cfg_tool
     ents = [entry(crc16(app), 0x120, app_slot, 0x82, 0xFF, 0, "app.bin"),
             entry(crc16(cfg_tool), 0x120 + app_slot, len(cfg_tool), 0x82, 0xFF, 0, "cfg_tool.bin")]
+    # FM-1 VM: option 0x81, "keep", as on the SMK-37. With 0x80 the maker's update loader erases the
+    # region up to its last 4 KiB (0x93000-0xE7FFF) whenever it writes a whole-flash package, and the
+    # project store (0x97000-0xB0FFF) is inside it. The store must survive an update; a slot holding
+    # data this firmware cannot read shows as USED DATA and is overwritten only by a save into it.
     regions = SMK37_REGIONS if smk37 else (
-        (0x93000, 352256, 0x12, 0x80, 0, bytes.fromhex("564d00ffffffffffffffffff00800000")),
+        (0x93000, 352256, 0x12, 0x81, 0, bytes.fromhex("564d00ffffffffffffffffff00800000")),
         (0, FLASH_SIZE, 0x92, 0x82, 0, bytes.fromhex("5052435400ffffffffffffff434f4445")),
         (0xE9000, 0x1000, 0x92, 0x80, 0, bytes.fromhex("4254494600ffffffffffffff4155544f")),
         (0xEA000, 0x12000, 0x92, 0x81, 1, "USR"),

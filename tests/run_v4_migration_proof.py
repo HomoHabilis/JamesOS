@@ -48,7 +48,7 @@ def main():
         project = tmp / 'converted.fmp'
         project.write_bytes(converted)
         exe = tmp / 'validate'
-        subprocess.run(['cc', '-std=c11', '-O1', '-DBR_PATTERN_BANK_EXPERIMENT=1',
+        subprocess.run(['cc', '-std=c11', '-O1', '-DBR_PATTERN_BANK=1',
                         '-Ifirmware/src', '-Ifirmware/gen', 'tests/test_v4_migration_proof.c',
                         'firmware/src/pattern_project.c', 'firmware/src/pattern_bank.c',
                         'firmware/src/pattern_storage_codec.c', 'firmware/src/pattern_song.c',

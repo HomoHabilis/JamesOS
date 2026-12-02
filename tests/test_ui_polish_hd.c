@@ -28,13 +28,9 @@ int main(int argc, char **argv)
 {
     if (argc > 1) hd_crop_dir = argv[1];
     br_control_t c;
-    /* Preserve specimen geometry including descenders and fallback symbols. */
+    /* The text cells the pages were laid out with. */
     HD_CHECK(james_font_width('A') == 5u && james_font_width('I') == 5u, "james_font_width('A') == 5u && james_font_width('I') == 5u");
     HD_CHECK(james_font_width(' ') == 3u && james_font_width('%') == 8u, "james_font_width(' ') == 3u && james_font_width('%%') == 8u");
-    HD_CHECK(james_font_row('Q', 7u) != 0u && james_font_row('g', 7u) != 0u, "james_font_row('Q', 7u) != 0u && james_font_row('g', 7u) != 0u");
-    HD_CHECK(james_font_row('J', 0u) == 14u && james_font_row('J', 6u) == 17u &&
-           james_font_row('J', 7u) == 14u, "james_font_row('J', 0u) == 14u && james_font_row('J', 6u) == 17u && james_font_row('J', 7u) == 14u");
-    HD_CHECK(james_font_row('/', 0u) != 0u && james_font_row('#', 2u) != 0u, "james_font_row('/', 0u) != 0u && james_font_row('#', 2u) != 0u");
     /* HD type is proportional: the measured width is exactly the drawn ink (layout depends on it). */
     {
         static const char *const words[] = {"AI", "SAV", "NEXT", "+", "LOAD PRESET", "AUDITION", "MONITOR", "J/g%#"};
@@ -44,21 +40,6 @@ int main(int argc, char **argv)
             HD_CHECK(b.left == 10 && b.right - b.left + 1 == br_widget_text_width(words[i]),
                      "'%s': measured width %d, drawn ink x %d..%d", words[i], br_widget_text_width(words[i]),
                      b.left - 10, b.right - 10);
-        }
-    }
-    {
-        static const char names[] = "BGPLY";
-        static const uint8_t masks[5][8] = {
-            {0xF0,0x88,0x88,0xF0,0x88,0x88,0xF0,0x00},
-            {0x70,0x88,0x80,0x80,0x98,0x88,0x78,0x08},
-            {0xF0,0x88,0x88,0xF0,0x80,0x80,0xC0,0x00},
-            {0xC0,0x40,0x40,0x40,0x40,0x40,0xF8,0x00},
-            {0x88,0x88,0x48,0x38,0x08,0x88,0x70,0x00}
-        };
-        for (uint32_t i = 0; i < 5u; ++i) {
-            HD_CHECK(james_font_width((uint8_t)names[i]) == 5u, "james_font_width((uint8_t)names[i]) == 5u");
-            for (uint32_t row = 0; row < 8u; ++row)
-                HD_CHECK(james_font_row((uint8_t)names[i], row) == masks[i][row] >> 3, "james_font_row((uint8_t)names[i], row) == masks[i][row] >> 3");
         }
     }
     /* One pendulum traverse per beat, alternating smoothly at boundaries. */
@@ -149,6 +130,24 @@ int main(int argc, char **argv)
     br_draw(); HD_CHECK(br_ui.page == BR_PAGE_PATTERN, "br_ui.page == BR_PAGE_PATTERN");
     br_ui.part = 0u; br_draw(); HD_CHECK(br_ui.page == BR_PAGE_PATTERN, "br_ui.page == BR_PAGE_PATTERN");
     br_ui.part = BR_DRUM_PART; br_draw(); HD_CHECK(br_ui.page == BR_PAGE_PATTERN, "br_ui.page == BR_PAGE_PATTERN");
+    /* A running arpeggiator shows ARP: ON on the ARP page, in the page badge band. */
+    {
+        static uint16_t off[240u * 240u];
+        uint32_t changed = 0u, outside = 0u;
+        char path[256];
+        br_ui.part = 0u; br_arp_on = 0u; br_ui.redraw = 1u; br_draw();
+        memcpy(off, fb, sizeof off);
+        br_arp_on = 1u; br_ui.redraw = 1u; br_draw();
+        snprintf(path, sizeof path, "%s/arp_on_badge.ppm", hd_crop_dir);
+        hd_write_crop(path, fb, 240, 0, 0, 0, 240, 240, 2);
+        for (uint32_t i = 0u; i < 240u * 240u; ++i) if (off[i] != fb[i]) {
+            ++changed;
+            if (i / 240u < 40u || i / 240u >= 64u) ++outside;   /* the page badge band */
+        }
+        HD_CHECK(changed > 100u && !outside, "ARP: ON badge: changed %u outside %u", changed, outside);
+        br_arp_on = 0u; br_ui.redraw = 1u; br_draw();
+        HD_CHECK(!memcmp(off, fb, sizeof off), "ARP off: no badge");
+    }
     br_ui.page = BR_PAGE_HOME; HD_CHECK(!*br_oct_hint(), "!*br_oct_hint()");
     /* Each kit mixer knob edits its own drum and preserves the other lanes. */
     br_ui.part = BR_DRUM_PART; br_ui.page = BR_PAGE_ROUTE; br_ui.screen[BR_PAGE_ROUTE] = 3u;
@@ -161,8 +160,8 @@ int main(int argc, char **argv)
     }
     /* PRESETS changes only the selected lane's voice on KIT LEVEL. */
     {
-        const uint32_t kits[] = { BR_KIT_BRAIDS, BR_KIT_PLAITS };
-        for (uint32_t kit = 0; kit < 2u; ++kit) {
+        const uint32_t kits[] = { BR_KIT_PLAITS };
+        for (uint32_t kit = 0; kit < 1u; ++kit) {
             br_part[BR_DRUM_PART].sound.preset = kits[kit];
             for (uint32_t lane = 0; lane < BR_DRUM_LANES; ++lane) {
                 uint32_t mask, old, level = br_part[BR_DRUM_PART].lane_level[lane];
@@ -219,7 +218,7 @@ int main(int argc, char **argv)
       br_buttons(1u << BTN_OCT_DOWN); br_buttons(1u << BTN_OCT_UP);
       HD_CHECK(br_ui.screen[BR_PAGE_SEQ] == 1u && br_ui.octave == old_octave && br_ui.step_bank == old_bank, "br_ui.screen[BR_PAGE_SEQ] == 1u && br_ui.octave == old_octave && br_ui.step_bank == old_bank");
       br_leds(); HD_CHECK(host_led_level_state[BTN_OCT_DOWN] == FM1_LED_OFF && host_led_level_state[BTN_OCT_UP] == FM1_LED_OFF, "host_led_level_state[BTN_OCT_DOWN] == FM1_LED_OFF && host_led_level_state[BTN_OCT_UP] == FM1_LED_OFF"); }
-    br_ui.page = BR_PAGE_PUNCH; HD_CHECK(!strcmp(br_oct_hint(), "OCT-/+: PAGES"), "!strcmp(br_oct_hint(), 'OCT-/+: PAGES')");
+    br_ui.page = BR_PAGE_PUNCH; HD_CHECK(!strcmp(br_oct_hint(), ""), "!strcmp(br_oct_hint(), '')");   /* the punch page is one screen: no OCT cue */
     br_ui.page = BR_PAGE_HOME; br_ui.screen[BR_PAGE_HOME] = 0u; HD_CHECK(!*br_oct_hint(), "!*br_oct_hint()");      /* octave works here */
     /* LFO DEPTHS: named for what it does, with a hint */
     br_ui.page = BR_PAGE_HOME; br_ui.screen[BR_PAGE_HOME] = 2u;
@@ -285,19 +284,24 @@ int main(int argc, char **argv)
         HD_CHECK(strlen(br_drum_voice_name[i]) <= 5u, "strlen(br_drum_voice_name[i]) <= 5u");
     /* Kit HOME exposes the requested controls without changing preset IDs. */
     {
-        static const uint32_t kits[] = {BR_KIT_BRAIDS, BR_KIT_PLAITS};
-        static const char *const names[] = {"BRAIDS KIT", "PLAITS KIT"};
-        static const char *const labels[][4] = {
-            {"TIMBRE", "COLOR", "SNAP", "GATE"}, {"TIMBRE", "HARMONICS", "MORPH", "GATE"}};
+        static const uint32_t kits[] = {BR_KIT_PLAITS};
+        static const char *const names[] = {"PLAITS KIT"};
+        static const char *const labels[][4] = {{"TIMBRE", "HARMONICS", "MORPH", "GATE"}};
         br_app_init(); host_after_intro(); br_ui.part = BR_DRUM_PART; br_ui.page = BR_PAGE_HOME; br_ui.screen[BR_PAGE_HOME] = 0;
-        for (uint32_t i = 0u; i < 2u; ++i) {
+        for (uint32_t i = 0u; i < 1u; ++i) {
             br_load_preset(BR_DRUM_PART, kits[i]);
             HD_CHECK(!strcmp(br_sound_name(kits[i]), names[i]), "!strcmp(br_sound_name(kits[i]), names[i])");
-            HD_CHECK(br_next_kit_preset(kits[i], 1) == kits[(i + 1u) % 2u], "kit preset cycle");
+            /* One kit engine: a PRESETS turn on HOME changes nothing and resets no knob. */
+            br_part[BR_DRUM_PART].sound.timbre = 99u; br_preset_encoder_turn(1);
+            HD_CHECK(br_part[BR_DRUM_PART].sound.preset == BR_KIT_PLAITS && br_part[BR_DRUM_PART].sound.timbre == 99u, "PRESETS on kit HOME keeps the kit and its knobs");
+            br_part[BR_DRUM_PART].sound.timbre = 64u;
             for (uint32_t k = 0u; k < 4u; ++k) HD_CHECK(!strcmp(br_control(k).label, labels[i][k]), "!strcmp(br_control(k).label, labels[i][k])");
             br_part[BR_DRUM_PART].sound.gate = BR_GATE_OPEN;
             HD_CHECK(br_control(3).value == BR_GATE_OPEN, "br_control(3).value == BR_GATE_OPEN");
             br_control_turn(3u, -1); HD_CHECK(br_part[BR_DRUM_PART].sound.gate == BR_GATE_OPEN - 1u, "br_part[BR_DRUM_PART].sound.gate == BR_GATE_OPEN - 1u");
+#if BR_PRODUCT_SMK37
+            br_select_screen(1); HD_CHECK(br_ui.screen[BR_PAGE_HOME] == 4u, "HOME settings page follows the main page");
+#endif
             br_select_screen(1); HD_CHECK(br_ui.screen[BR_PAGE_HOME] == 1u && br_home_filter_page(), "br_ui.screen[BR_PAGE_HOME] == 1u && br_home_filter_page()");
             br_select_screen(1); HD_CHECK(br_ui.screen[BR_PAGE_HOME] == 0u, "HOME sound pages wrap");
             br_open_home_settings(); HD_CHECK(br_ui.screen[BR_PAGE_HOME] == 2u && br_sound_mod_page(), "HOME deep page: MOD DEPTHS");
@@ -306,7 +310,7 @@ int main(int argc, char **argv)
         br_ui.page = BR_PAGE_ROUTE; br_ui.screen[BR_PAGE_ROUTE] = 0u;
         HD_CHECK(!*br_oct_hint(), "!*br_oct_hint()");
     }
-    /* SNAP lives on the kit's HOME (Braids and sample kits, knob 3); TEMPO no longer edits it. */
+    /* SNAP has no knob (it belonged to the retired Braids and sample kits); TEMPO does not edit it. */
     {
         br_ui.page = BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX] = 2u;
         for (uint32_t p = 0u; p < BR_PARTS; ++p) {
@@ -320,13 +324,13 @@ int main(int argc, char **argv)
         static br_session_t before, after;
         const uint32_t p = BR_DRUM_PART;
         br_app_init(); host_after_intro(); br_ui.part = p; br_ui.page = BR_PAGE_HOME;
-        br_load_preset(p, BR_KIT_BRAIDS);
+        br_load_preset(p, BR_KIT_PLAITS);
         HD_CHECK(br_capture(&before), "br_capture(&before)");
         br_part[p].sound.gate = 32u; HD_CHECK(br_capture(&after), "br_capture(&after)");
         HD_CHECK(memcmp(&before, &after, sizeof before), "kit GATE is saved (session v17)");
         br_part[p].sound.gate = BR_GATE_OPEN; HD_CHECK(br_restore(&after) && br_part[p].sound.gate == 32u, "kit GATE restores");
         for (uint32_t i = 0; i < BR_PARTS; ++i) br_mode[i] = 0u;
-        br_mode[p] = 1u; br_effective_sound[p] = br_part[p].sound;
+        br_mode[p] = 4u; br_effective_sound[p] = br_part[p].sound;
         br_seq_lane_gate_frames[p][0] = 0u;
         br_seq_lane_gate_frames[p][1] = 100u;
         br_seq_lane_gate_frames[p][2] = br_gate_samples(32u) + 200u;
@@ -342,22 +346,20 @@ int main(int argc, char **argv)
     }
     /* A finite gate actually shortens a kick in every kit engine. */
     {
-        static union { uint64_t align; uint8_t bytes[BR_DRUM_STATE_BYTES]; } state;
+        static union { uint64_t align; uint8_t bytes[PLAITS_KIT_STATE_BYTES]; } state;
         static int32_t out[256];
-        static const uint32_t kits[] = {BR_KIT_BRAIDS, BR_KIT_PLAITS};
+        static const uint32_t kits[] = {BR_KIT_PLAITS};
         const uint32_t levels[4] = {127u, 127u, 127u, 127u};
         uint32_t limits[4] = {0u, 0u, 0u, 0u};
-        for (uint32_t i = 0u; i < 2u; ++i) {
+        for (uint32_t i = 0u; i < 1u; ++i) {
             br_sound_t sound; uint64_t energy[2] = {0u, 0u};
             br_preset_sound(kits[i], &sound);
             for (uint32_t gated = 0u; gated < 2u; ++gated) {
                 limits[0] = gated ? br_gate_samples(0u) : 0u;
-                if (kits[i] == BR_KIT_PLAITS) { plaits_kit_init(state.bytes, 123u); plaits_kit_note_on(state.bytes, 36u, 127u); }
-                else { br_drum_init(state.bytes, 123u, kits[i]); br_drum_note_on(state.bytes, 36u, 127u); }
+                plaits_kit_init(state.bytes, 123u); plaits_kit_note_on(state.bytes, 36u, 127u);
                 for (uint32_t block = 0u; block < 8u; ++block) {
                     memset(out, 0, sizeof out);
-                    if (kits[i] == BR_KIT_PLAITS) plaits_kit_render_gated(state.bytes, &sound, levels, limits, out, 256u);
-                    else br_drum_render_gated(state.bytes, &sound, levels, limits, out, 256u);
+                    plaits_kit_render_gated(state.bytes, &sound, levels, limits, out, 256u);
                     if (block >= 4u) for (uint32_t j = 0u; j < 256u; ++j) energy[gated] += out[j] < 0 ? -(int64_t)out[j] : out[j];
                 }
             }

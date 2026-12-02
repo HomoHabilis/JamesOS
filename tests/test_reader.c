@@ -4,8 +4,8 @@
  * decoded by the small decoder below, written from the protocol description. Host only. */
 #define DINGHY_HOST 1
 #define DINGHY_DEVICE_SAVE_TEST 1               /* the SAVE menu (es), for its slot list */
-#define FM1_PATTERN_TARGET_EXPERIMENT 1
-#define FM1_PATTERN_PROJECT_TARGET_EXPERIMENT 1
+#define FM1_PATTERN_TARGET 1
+#define FM1_PATTERN_PROJECT_TARGET 1
 #define main host_unused_main
 volatile unsigned fm1_project_old_format_seen;   /* pattern_project.c is not linked here */
 #include "../firmware/src/dinghy.c"
@@ -191,6 +191,18 @@ int main(void)
     CHECK(decode() == 1u && !strcmp(said[said_n - 1].text, "HOLD ON") && said[said_n - 1].flags == RD_NOW);
     turn(ENC_KNOB2, 1); run(300);
     CHECK(decode() == 1u && said[said_n - 1].flags == 0u);
+
+    /* 5b. the master filter cue: SELECT detents say nothing about the filter at once; the one cue, 0.8 s after the
+     * last change, is said once, at once */
+    run(2000); decode();
+#if !BR_PRODUCT_SMK37       /* (SMK-37: no SELECT knob drives the master filter) */
+    turn(ENC_SELECT, 1); run(60); turn(ENC_SELECT, 1); run(60); turn(ENC_SELECT, 1);
+    run(700); n = decode();
+    for (i = said_n - n; i < said_n; ++i) CHECK(strncmp(said[i].text, "MASTER FILTER", 13) != 0);
+    run(200); n = decode();
+    CHECK(n == 1u && !strncmp(said[said_n - 1].text, "MASTER FILTER ", 14) && said[said_n - 1].flags == RD_NOW);
+    run(2000); CHECK(decode() == 0u);
+#endif
 
     /* 6. WHERE: everything again, at once */
     frame(RD_WHERE); run(60);

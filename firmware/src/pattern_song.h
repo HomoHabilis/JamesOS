@@ -12,12 +12,24 @@
 #define FM1_SONG_MIN_REPEATS 2u
 #define FM1_SONG_MAX_REPEATS 16u
 #define FM1_PATTERN_NONE 255u
-/* Serialized arrangement (project envelope v6, after the session record):
+/* Serialized arrangement (project envelope v7, after the session record):
  *   0 block count 0..64 | 1 flags: bit0 SONG mode, bit1 LOOP at end | 2 loop count 0..4 | 3 zero
  *   4..15  four loops {first, last, repeats}, sorted, unused zero
  *   16..79 64 blocks, pattern | (bars-1) << 4, unused zero
+ *   80..271 64 blocks, three bytes each, unused zero:
+ *          mutes (bit 0..2 tracks 1..3, bit 3..6 drum lanes 1..4, bit 7 zero),
+ *          SONG A 0..127 | fill span bit 0 << 7, SONG B 0..127 | fill span bit 1 << 7
+ * Bytes 0..79 are the whole envelope v6 record; a v6 record reads with the rest zero.
  * A record that breaks any rule is rejected whole (strict canonical form). */
-#define FM1_SONG_RECORD_BYTES 80u
+#define FM1_SONG_RECORD_V6_BYTES 80u
+#define FM1_SONG_RECORD_BYTES 272u
+/* Per-block settings (fm1_arr_set_block). FILL: the block switches the sequencer's fill
+ * state on for its last bars (0 off, 1 last bar, 2 last two, 3 last four), so FILL steps play
+ * and NOT FILL steps rest there. SONG A / B: two values 0..127 offered as modulation sources. */
+enum { FM1_ARR_MUTE = 0, FM1_ARR_FILL, FM1_ARR_SONG_A, FM1_ARR_SONG_B, FM1_ARR_FIELDS };
+#define FM1_SONG_MUTE_MASK 0x7Fu
+#define FM1_SONG_FILL_MAX 3u
+#define FM1_SONG_VALUE_MAX 127u
 
 enum { FM1_SONG_MODE_PATTERN = 0, FM1_SONG_MODE_SONG = 1 };
 enum { FM1_SONG_END_STOP = 0, FM1_SONG_END_LOOP = 1 };
@@ -32,7 +44,9 @@ enum {
     FM1_ARR_BUSY      /* playback command refused: already playing / start pending */
 };
 
-typedef struct { uint8_t pattern, bars; } fm1_song_entry;
+typedef struct { uint8_t pattern, bars, mute, fill, song_a, song_b; } fm1_song_entry;
+/* What a block asks of the sound engine during one of its bars. */
+typedef struct { uint8_t mute, fill, song_a, song_b, end; } fm1_song_state;   /* end: the song stops at this bar line */
 typedef struct { uint8_t first, last, repeats; } fm1_song_loop;
 typedef struct {
     fm1_song_entry entry[FM1_SONG_ENTRIES];   /* entry[0..song_length) are the blocks */
@@ -63,6 +77,8 @@ int fm1_arr_insert(fm1_pattern_song *s, unsigned at, unsigned pattern, unsigned 
 int fm1_arr_remove(fm1_pattern_song *s, unsigned at);
 int fm1_arr_set_pattern(fm1_pattern_song *s, unsigned at, unsigned pattern);
 int fm1_arr_set_bars(fm1_pattern_song *s, unsigned at, unsigned bars);
+int fm1_arr_set_block(fm1_pattern_song *s, unsigned at, unsigned field, unsigned value);  /* FM1_ARR_MUTE.. */
+unsigned fm1_arr_get_block(const fm1_pattern_song *s, unsigned at, unsigned field);
 int fm1_arr_clear(fm1_pattern_song *s);
 /* Same range: changes its repeats. Repeats below 2 remove the loop there. */
 int fm1_arr_loop_set(fm1_pattern_song *s, unsigned first, unsigned last, unsigned repeats);
@@ -89,9 +105,21 @@ int fm1_arr_bar(fm1_pattern_song *s);
  * when nothing follows). */
 uint8_t fm1_arr_next_pattern(const fm1_pattern_song *s);
 
+/* Block state of the bar the playhead is in, and of the bar that starts at the next bar
+ * line (while a removed block's bar finishes: all zero). fill is 0 or 1. When nothing follows (a STOP
+ * song in its last bar) the next state is all zero with end set. */
+void fm1_arr_state_now(const fm1_pattern_song *s, fm1_song_state *out);
+void fm1_arr_state_next(const fm1_pattern_song *s, fm1_song_state *out);
+
 /* ---- Persistence ---- */
 void fm1_arr_pack(const fm1_pattern_song *s, uint8_t out[FM1_SONG_RECORD_BYTES]);
 /* Returns 1 and replaces blocks, loops, mode and end (playhead cleared) only if
  * the record is canonical; otherwise returns 0 and leaves *s unchanged. */
 int fm1_arr_unpack(fm1_pattern_song *s, const uint8_t in[FM1_SONG_RECORD_BYTES]);
+/* The same for an envelope v6 record: the per-block settings read as zero. */
+int fm1_arr_unpack_v6(fm1_pattern_song *s, const uint8_t in[FM1_SONG_RECORD_V6_BYTES]);
+/* The v6 record alone (what the control protocol's SONG_READ carries), and its write: each block
+ * keeps the settings of the block that was at its position. */
+void fm1_arr_pack_v6(const fm1_pattern_song *s, uint8_t out[FM1_SONG_RECORD_V6_BYTES]);
+int fm1_arr_unpack_v6_keep(fm1_pattern_song *s, const uint8_t in[FM1_SONG_RECORD_V6_BYTES]);
 #endif

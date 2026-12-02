@@ -101,7 +101,7 @@ int main(void)
 #endif
     assert(hint_is(BR_PRODUCT_SMK37 ? "" : "OCT- + PLAY: POLYPHONY OFF"));
     assert(strcmp(br_ui.message, "POLY: 6 NOTES"));
-    assert(br_fx_poly_loan_active() == !!BR_MODEL_MOD_EXPERIMENT);
+    assert(br_fx_poly_loan_active() == !!BR_MODEL_MOD);
 
     /* 1. Six keys: six voices; every release reaches its own voice (key tags on press and release). */
     keys(CHORD);
@@ -165,14 +165,14 @@ int main(void)
     assert(br_ui.page == BR_PAGE_PUNCH);
     ticks(20);
     assert(br_poly_mode_active() && held() == 6u && sounding() == 6u);
-    assert(hint_is("OCT-/+: PAGES"));                    /* the page's own cue keeps its place */
+    assert(hint_is(""));                                 /* the one-screen page has no OCT cue, and the poly cue does not leak in */
     static const struct { uint32_t key, effect; } fx[] = {
         {1u, BR_PUNCH_LOOP}, {13u, BR_PUNCH_FILTER}, {20u, BR_PUNCH_TREM}, {8u, BR_PUNCH_ECHO}};
     for (uint32_t i = 0; i < 4u; ++i) {
         uint64_t dry, wet;
         energy = 0; ticks(60); dry = energy;
         keys(CHORD | K(25) | K(fx[i].key));
-        uint32_t refused = BR_MODEL_MOD_EXPERIMENT && fx[i].effect == BR_PUNCH_ECHO;
+        uint32_t refused = BR_MODEL_MOD && fx[i].effect == BR_PUNCH_ECHO;
         assert(br_punch_effect == (refused ? BR_PUNCH_NONE : fx[i].effect) && br_poly_mode_active() && sounding() == 6u);
         energy = 0; ticks(60); wet = energy;
         if (!refused && fx[i].effect != BR_PUNCH_LOOP) assert(wet != dry);      /* it changes the sound */
@@ -188,7 +188,7 @@ int main(void)
      * device), every other effect allowed; the loan never exists for the other models. */
     static const uint8_t models[] = {0u, 8u, 13u, 15u, 18u, 19u, 23u};
     for (uint32_t m = 0; m < sizeof models; ++m) {
-        uint32_t loan = BR_MODEL_MOD_EXPERIMENT || models[m] == 15u || models[m] == 18u || models[m] == 19u;
+        uint32_t loan = BR_MODEL_MOD || models[m] == 15u || models[m] == 18u || models[m] == 19u;
         load_model(models[m]);
         assert(wait_poly(1u, 8000u));
         assert(br_fx_poly_loan_active() == loan);
@@ -219,7 +219,7 @@ int main(void)
     tap(BTN_PLAY);
     assert(!br_poly_mode_active() && br_playing && !br_fx_poly_loan_active());
     check_home_voice_badge(0u);
-    assert(hint_is("POLYPHONY OFF DURING PLAYBACK"));
+    assert(!hint_is("POLYPHONY OFF DURING PLAYBACK"));   /* the cue is gone (owner, 23 Nov 2026) */
     ticks(200); assert(!br_poly_mode_active());
     tap(BTN_PLAY); ticks(20); assert(!br_playing);
     ticks(200); assert(!br_poly_mode_active());          /* keys still held */
@@ -232,10 +232,18 @@ int main(void)
     home(); assert(wait_poly(1u, 8000u));
     tap(BTN_ENV); assert(br_poly_mode_active());          /* ENV plays keys */
     home();
+#if BR_PRODUCT_SMK37
+    br_smk_track_turn(1); ticks(3);          /* SMK-37: the arrows select tracks */
+#else
     host_encoder[ENC_ALGORITHM] += 1; ticks(3);
+#endif
     assert(br_ui.part == 1u);
     assert(wait_poly(1u, 8000u) && br_poly_scheduler_part == 1u);
+#if BR_PRODUCT_SMK37
+    br_smk_track_turn(-1); ticks(3);
+#else
     host_encoder[ENC_ALGORITHM] -= 1; ticks(3);
+#endif
     assert(wait_poly(1u, 8000u) && br_poly_scheduler_part == 0u);
     printf("page and track changes ok\n");
 

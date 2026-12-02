@@ -17,7 +17,7 @@
  * stdin commands (one per line):  L text | b BTN | h BTN 0/1 | e ENC DELTA | n KEY 0/1 | t MS | p PART |
  * v PAGE SCREEN | c (compare now) | B N (N forced full redraws, for cost measurement) | Q (quit).
  * SMK-37 Pro builds also: P 1 MS / P 0 (fader peek on for MS ms / off) | I (replay the text intro); with
- * BR_PATTERN_SONG_EXPERIMENT: S USED QUEUED (pattern slot state).
+ * BR_PATTERN_SONG: S USED QUEUED (pattern slot state).
  * Environment: HDV_OUT=dir (dump raw frames of mismatches there), HDV_NO_RESYNC=1, HDV_NOCMP=1 (no forks: just
  * print a hash of the LCD after every draw, for build-to-build comparison), HDV_DUMP=i,j (dump LCD at those
  * draw indices). */
@@ -272,7 +272,7 @@ int main(void)
             br_intro_until = fm1_ms + BR_INTRO_MS; br_draw_layout_old = 0xffffffffu; br_ui.redraw = 1; hdv_advance(2);
         }
 #endif
-#ifdef BR_PATTERN_SONG_EXPERIMENT
+#ifdef BR_PATTERN_SONG
         else if (op == 'S') {                         /* pattern slots: used mask, queued slot (>= count: none) */
             br_ps_state.used = (uint16_t)a; br_ps_state.queued = (uint8_t)b; br_ui.redraw = 1; hdv_advance(2);
         }

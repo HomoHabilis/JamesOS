@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,105 @@ VCF_SELECTOR_PATHS = (
     "firmware/plaits/upstream/plaits/dsp/oscillator/variable_shape_oscillator.h",
     "firmware/plaits/upstream/plaits/dsp/engine2/virtual_analog_vcf_engine.cc",
 )
-ARTIFACT_PATHS = ("build/dinghy.bin", "build/dinghy.dis", "build/dinghy.symbols")
+ARTIFACT_PATHS = ("build/dinghy.bin", "build/dinghy.dis", "build/dinghy.symbols", "build/dinghy.s")
+
+
+AUDITED_SELECTOR_NAMES = frozenset((
+    "FM1_TIMER5_RAM", "FM1_INPUT_SCANNER_RAM", "FM1_PLAITS_VCF_RENDER_RAM",
+    "FM1_RUNTIME_IRQ_PROFILE", "FM1_RUNTIME_CHUNK_PROFILE", "FM1_DRUM_PROFILE",
+    "FM1_INPUT_FAST_SHIFT", "FM1_INPUT_FAST_SR_SHADOW", "FM1_INPUT_COMPACT_SHIFT",
+    "FM1_INPUT_SHADOW_RESYNC", "FM1_INPUT_SKIP_EXPIRED_PWM",
+    "FM1_INPUT_INCREMENTAL_SHIFT",
+))
+
+# Files firmware/product.h may include (paths relative to firmware/); each is audited like product.h itself.
+FORCED_HEADER_INCLUDES = frozenset(("plaits/profiles/fm1_smk37.h",))
+
+def selector_overrides_from_flags(flags: list[str], candidate: Path | None = None) -> dict[str, int]:
+    """Resolve audited command-line -D selectors; reject ambiguous forms."""
+    if not isinstance(flags, list) or any(not isinstance(f, str) for f in flags):
+        raise ValueError("compiler_flags must be a list of strings")
+    result: dict[str, int] = {}
+    for index, flag in enumerate(flags):
+        if (flag.startswith("@") or flag.startswith("-Wp,") or flag == "-Xpreprocessor" or
+            flag.startswith("-imacros") or (flag.startswith("-include") and flag != "-include")):
+            raise ValueError(f"opaque preprocessor flags are not supported: {flag}")
+        if flag == "-include":
+            if candidate is None or index + 1 >= len(flags) or flags[index + 1] != "firmware/product.h":
+                raise ValueError("unverified forced header")
+            product = (Path(candidate) / "firmware/product.h").read_text()
+            # The product header may include the Plaits package's device profile and nothing else; that file
+            # is held to the same rule (no further include, no audited selector).
+            texts = [product]
+            for line in re.findall(r"^\s*#\s*include\b.*$", product, re.M):
+                included = re.fullmatch(r'\s*#\s*include\s+"([^"]+)"\s*', line)
+                if not included or included.group(1) not in FORCED_HEADER_INCLUDES:
+                    raise ValueError("forced product header can modify audited selectors")
+                texts.append((Path(candidate) / "firmware" / included.group(1)).read_text())
+            if any(re.search(r"^\s*#\s*include\b", text, re.M) for text in texts[1:]) or any(
+                    re.search(r"^\s*#\s*(?:define|undef)\s+" + re.escape(n) + r"\b", text, re.M)
+                    for text in texts for n in AUDITED_SELECTOR_NAMES):
+                raise ValueError("forced product header can modify audited selectors")
+        if flag in ("-D", "-U"):
+            raise ValueError("split -D/-U arguments are not supported")
+        if not (flag.startswith("-D") or flag.startswith("-U")):
+            continue
+        action, body = flag[:2], flag[2:]
+        name = body.split("=", 1)[0]
+        if name not in AUDITED_SELECTOR_NAMES:
+            if any(body.startswith(n + "(") for n in AUDITED_SELECTOR_NAMES):
+                raise ValueError(f"unsupported function-like audited selector: {flag}")
+            continue
+        if action != "-D" or name in result:
+            raise ValueError(f"unsupported or duplicate audited selector: {flag}")
+        token = body[len(name):]
+        if token not in ("", "=0", "=1"):
+            raise ValueError(f"audited selector requires literal 0 or 1: {flag}")
+        result[name] = 0 if token == "=0" else 1
+    return result
+
+
+SELECTOR_SOURCE_PATHS = (POLICY_PATH, INPUT_PATH, *VCF_SELECTOR_PATHS,
+                         "firmware/hal/fm1_drum_profile.h", "firmware/product.h")
+
+def _selector_source_hashes(candidate: Path) -> dict[str, str]:
+    return {path: hashlib.sha256((Path(candidate) / path).read_bytes()).hexdigest()
+            for path in SELECTOR_SOURCE_PATHS}
+
+def verified_offline_overrides(candidate: Path, artifact_dir: Path, target: str) -> dict[str, int]:
+    """Require matching flags, prior report, artifact hashes and selector sources."""
+    candidate, artifact_dir = Path(candidate), Path(artifact_dir)
+    try:
+        settings = json.loads((artifact_dir / "build-settings.json").read_text())
+        report_path = artifact_dir / "runtime-ram-audit.json"
+        report_bytes = report_path.read_bytes()
+        report = json.loads(report_bytes)
+        expected_hash = settings["runtime_ram_audit"]["report_sha256"]
+        if hashlib.sha256(report_bytes).hexdigest() != expected_hash:
+            raise ValueError("stale runtime audit report")
+        flags = settings["compiler_flags"]
+        products = [f for f in flags if f.startswith("-DBR_PRODUCT=")]
+        expected_product = {"fm1": "-DBR_PRODUCT=BR_PRODUCT_ID_FM1", "smk37": "-DBR_PRODUCT=BR_PRODUCT_ID_SMK37"}[target]
+        if products != [expected_product]:
+            raise ValueError("artifact product does not match requested target")
+        overrides = selector_overrides_from_flags(flags, candidate)
+        if not report.get("passed") or report.get("effective_overrides") != overrides:
+            raise ValueError("audit report is failed or effective overrides differ")
+        if report.get("selector_source_sha256") != _selector_source_hashes(candidate):
+            raise ValueError("missing or stale selector source hashes")
+        expected = configured_selectors(candidate, overrides)
+        if report.get("selectors") != expected:
+            raise ValueError("recorded selectors disagree with effective compiler flags")
+        linked = report.get("scanner") or report.get("vcf")
+        if not linked or not isinstance(linked.get("artifact_sha256"), dict):
+            raise ValueError("missing linked artifact hashes")
+        for name in ("dinghy.bin", "dinghy.dis", "dinghy.symbols", "dinghy.s"):
+            actual = hashlib.sha256((artifact_dir / name).read_bytes()).hexdigest()
+            if linked["artifact_sha256"].get("build/" + name) != actual:
+                raise ValueError("stale linked artifact: " + name)
+        return overrides
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"missing or malformed build evidence: {exc}") from exc
 
 
 def _read_text(candidate: Path, relative: str, errors: list[str]) -> str:
@@ -65,6 +164,14 @@ def _macro(candidate: Path, relative: str, name: str, default: Any = None) -> An
         text = (candidate / relative).read_text()
     except OSError:
         return default
+    if name in AUDITED_SELECTOR_NAMES:
+        definitions = list(re.finditer(r"^\s*#\s*(?:define|undef)\s+" + re.escape(name) + r"\b[^\n]*", text, re.M))
+        guarded = re.search(r"(?m)^#ifndef\s+" + re.escape(name) + r"\s*\n#define\s+" + re.escape(name) + r"\s+([01])(?:\s*/\*[^\n]*\*/)?\s*\n#endif\s*$", text)
+        if not definitions and name in ("FM1_INPUT_SHADOW_RESYNC", "FM1_INPUT_SKIP_EXPIRED_PWM",
+                                            "FM1_INPUT_INCREMENTAL_SHIFT"):
+            return default
+        if len(definitions) != 1 or not guarded:
+            raise ValueError(f"unverified guarded selector default: {relative}: {name}")
     match = re.search(r"^\s*#define\s+" + re.escape(name) + r"\s+([^\s/]+)",
                       text, re.M)
     if not match:
@@ -75,21 +182,30 @@ def _macro(candidate: Path, relative: str, name: str, default: Any = None) -> An
     return token
 
 
+
+def _effective_macro(candidate: Path, relative: str, name: str, default: Any = None,
+                     overrides: dict[str, int] | None = None) -> Any:
+    value = _macro(candidate, relative, name, default)
+    if overrides is not None and name in overrides:
+        return overrides[name]
+    return value
+
 def _selector_is_configured(value: Any) -> bool:
     # Treat malformed nonzero tokens as selected so the audit fails closed.
     return value not in (None, 0, "0")
 
 
-def configured_selectors(candidate: Path) -> dict[str, Any]:
+def configured_selectors(candidate: Path, overrides: dict[str, int] | None = None) -> dict[str, Any]:
     """Read selector values without compiling or requiring linked artifacts."""
     candidate = Path(candidate).resolve()
-    timer5 = _macro(candidate, POLICY_PATH, "FM1_TIMER5_RAM", 0)
-    scanner = _macro(candidate, POLICY_PATH, "FM1_INPUT_SCANNER_RAM", 0)
-    vcf_values = [_macro(candidate, path, "FM1_PLAITS_VCF_RENDER_RAM", 0)
+    read = lambda path, name, default=0: _effective_macro(candidate, path, name, default, overrides)
+    timer5 = read(POLICY_PATH, "FM1_TIMER5_RAM", 0)
+    scanner = read(POLICY_PATH, "FM1_INPUT_SCANNER_RAM", 0)
+    vcf_values = [read(path, "FM1_PLAITS_VCF_RENDER_RAM", 0)
                   for path in VCF_SELECTOR_PATHS]
-    irq_trace = _macro(candidate, POLICY_PATH, "FM1_RUNTIME_IRQ_PROFILE", 0)
-    chunk_trace = _macro(candidate, POLICY_PATH, "FM1_RUNTIME_CHUNK_PROFILE", 0)
-    drum_profile = _macro(candidate, "firmware/hal/fm1_drum_profile.h",
+    irq_trace = read(POLICY_PATH, "FM1_RUNTIME_IRQ_PROFILE", 0)
+    chunk_trace = read(POLICY_PATH, "FM1_RUNTIME_CHUNK_PROFILE", 0)
+    drum_profile = read("firmware/hal/fm1_drum_profile.h",
                           "FM1_DRUM_PROFILE", 0)
     return {
         "scanner": _selector_is_configured(timer5) or _selector_is_configured(scanner),
@@ -100,14 +216,17 @@ def configured_selectors(candidate: Path) -> dict[str, Any]:
         "runtime_irq_profile": irq_trace,
         "runtime_chunk_profile": chunk_trace,
         "drum_profile": drum_profile,
+        "shadow_resync": read(INPUT_PATH, "FM1_INPUT_SHADOW_RESYNC", 0),
+        "skip_expired_pwm": read(INPUT_PATH, "FM1_INPUT_SKIP_EXPIRED_PWM", 0),
         "gpio_shift": {
-            name: _macro(candidate, INPUT_PATH, name, 0)
+            name: read(INPUT_PATH, name, 0)
             for name in GPIO_INPUT_SELECTORS
         },
     }
 
 
-def gpio_trace_contract(candidate: Path, *, experimental: bool = False
+def gpio_trace_contract(candidate: Path, *, experimental: bool = False,
+                        shadow: bool = False, overrides: dict[str, int] | None = None
                         ) -> tuple[dict[str, Any], list[str]]:
     """Describe the modeled SER/SRCLK/RCLK write sequence and enforce its selector tuple.
 
@@ -116,12 +235,14 @@ def gpio_trace_contract(candidate: Path, *, experimental: bool = False
     qualification until target setup/hold and pulse-width evidence is supplied.
     """
     values = {
-        name: _macro(candidate, INPUT_PATH, name, 0)
+        name: _effective_macro(candidate, INPUT_PATH, name, 0, overrides)
         for name in GPIO_INPUT_SELECTORS
     }
-    expected = {name: 1 for name in GPIO_INPUT_SELECTORS} if experimental else {
-        name: 0 for name in GPIO_INPUT_SELECTORS
-    }
+    if experimental and shadow:
+        raise ValueError("GPIO experimental modes are mutually exclusive")
+    expected = ({name: 1 for name in GPIO_INPUT_SELECTORS} if experimental else
+                dict(zip(GPIO_INPUT_SELECTORS, (1, 1, 0))) if shadow else
+                {name: 0 for name in GPIO_INPUT_SELECTORS})
     errors = [
         f"GPIO trace selector {name} must be {value}, got {values[name]!r}"
         for name, value in expected.items() if values[name] != value
@@ -159,9 +280,12 @@ def gpio_trace_contract(candidate: Path, *, experimental: bool = False
             "hold": "SRCLK remains high until a separate PA OUT write lowers it; SER stays unchanged through that edge.",
             "pulse_width": "SRCLK high and low phases are each separated by one PA OUT write; no explicit delay is inserted.",
         }
+    if shadow:
+        expected_mode = "experimental-shadow-three-write"
     selector_tuple = tuple(values[name] for name in GPIO_INPUT_SELECTORS)
     mode = ({(1, 1, 1): "experimental-compact-shadow",
-             (0, 0, 0): "original-three-write"}.get(selector_tuple, "selector-mismatch"))
+             (0, 0, 0): "original-three-write",
+             (1, 1, 0): "experimental-shadow-three-write"}.get(selector_tuple, "selector-mismatch"))
     report = {
         "schema": GPIO_TRACE_SCHEMA,
         "mode": mode,
@@ -186,8 +310,8 @@ def gpio_trace_contract(candidate: Path, *, experimental: bool = False
         "setup_hold_and_timing": setup_hold,
         "electrical_timing_verified": False,
         "timing_scope": "Register-write order only. GPIO bus completion time, pin skew, serial-register setup/hold, and SRCLK/RCLK pulse widths require measurement on the target board.",
-        "host_trace_oracle": "tests/run_fm1_input_compact_shift_test.sh exhaustively exercises both original and compact 16-bit word paths",
-        "experimental_requires_hardware_control_check": experimental,
+        "host_trace_oracle": ("external: gpio-compact-qualification/tests/run_gpio_compact.py (normalized 110/111 mock traces)" if experimental else "external: gpio-shadow-qualification/tests/run_gpio_shadow_110.py (000/110 mock traces)"),
+        "experimental_requires_hardware_control_check": experimental or shadow,
     }
     return report, errors
 
@@ -264,8 +388,161 @@ def _disassembly_bodies(disassembly: str) -> dict[str, bool]:
     return bodies
 
 
+
+INCREMENTAL_SHIFT_TICK_BODY = "cc1e5f0d74b68ab518bd645a9ac0a1042fbd38261b2ba70dffeb9ae3117546ea"  # 3403 two dim lengths
+# Same instructions and the same three port stores as the 3403 listing; the click track and MPE added
+# fields to the instrument state, so five data offsets moved by 8, one byte store now uses a short
+# offset (324 -> 128) and the merged-globals label is renumbered (compared line by line with 3453).
+INCREMENTAL_SHIFT_TICK_BODY_ALSO = ("e99e4ef3ee69d027be6a5daf952e880800c3fbb18dc84e99a317a06c5520418f",)
+# Same nine latch instructions as the inspected helper; only the trailing .Lfunc_end number moved.
+INCREMENTAL_SHIFT_LATCH_BODY = "8253da485d9e82dc62d323513ef4b672ed3f9d03120a386826f591307aba1893"
+# JieLi listings of the 1.0 source (upstream build 3539 and this fork's port of it, CI 2026-12-02, compared
+# line by line): the same instructions and the same port stores as above. 1.0 grew the merged globals ahead
+# of the shadow, so the shadow store and both resync stores moved by 4 (152 -> 156, 156 -> 160) and the
+# .Lfunc_end and .L_MergedGlobals labels are renumbered. The fork's tick differs from upstream's in one
+# halfword load (h[r8+32] -> h[r8+34]), a field of the same merged globals, read twice.
+INCREMENTAL_SHIFT_BIT_BODY_1_0 = "3ca1052db6044427b5c2d4a468951eed88fbc75fb2a67e3284719c0497f717e1"
+INCREMENTAL_SHIFT_LATCH_BODY_1_0 = "92e5fda1fc295488e3476b1b9c95be198bbcf865be4139a14d4845bbf174a628"
+INCREMENTAL_SHIFT_TICK_BODY_1_0 = ("641cdb512ff86b4c2a92da2b37d314ac303e49cf035d470cf98eb4da7270e001",   # upstream 3539
+                                   "be2294e834aac43d64de38b05f907acb22b7ec408de495e842d30ad7d7ab8110")   # this fork
+
+
+# Set by tools/build.py when the image is compiled by pi32v2-llvm (LLVM 23) instead of JieLi's clang 4.0.1.
+# The shadow-GPIO audit pins one compiler's inspected listing, so each compiler has its own pins.
+LLVM_TOOLCHAIN = False
+
+# pi32v2-llvm 23.1.6 + pair-spill fix, build 3413 source, inspected 2026-11-25 against the JieLi listing:
+# fm1__sr_bit: data bit by shift and mask (no branch), then the same three port stores (data, clock high,
+# clock low) and the shadow store. fm1__sr_latch: instruction for instruction the JieLi sequence.
+# fm1_input_tick: same port reads into the two shadows before the first LED call, same order of
+# led_lines / rows / sr_bit / keys / timer wait / sr_bit loop / sr_latch / led_lines / keys / frame
+# (frame is a tail call), same LED masks and shift word.
+LLVM_SHIFT_BIT_BODY = "2fc888b56751966c4ff0192b7e2946988b321cb3210286a3e42f4841c4c947a7"
+LLVM_SHIFT_LATCH_BODY = "73d82823594af513eb936eef9c00a8325a44c1522cab1f5f3c1ac71a07b9601a"
+LLVM_INCREMENTAL_SHIFT_TICK_BODY = "ce351872a845d6aa46ea2b9e10e9a22b5367fc954609153554235a94e947363f"
+# Build 3486 source (click track and MPE fields in the instrument state): the same listing with the LED
+# line table 8 bytes further (b[..+176] -> b[..+184], two places); compared line by line 2026-11-25.
+# Build 3507 source (jcp-fast e9429c9: the control protocol's send bookkeeping among the merged globals): the same
+# listing with the LED line table at b[..+212] instead of b[..+184] (two places); compared line by line 2026-11-28.
+LLVM_INCREMENTAL_SHIFT_TICK_BODY_ALSO = ("9b15bec747016adf562ddd2c9a726a69b23982d4f733f88fe0545a0670c950d6",
+                                         "9f56dcd16de5688a38429b64c5254e2c2c53322f4c01bdbb5564ac3fefa3683a",
+                                         # Build 3509 source (jcp-fast 0cbeb2e, the streamed parts sent on the instrument): the
+                                         # same listing with the table at b[..+220] (two places); compared line by line 2026-11-28.
+                                         "a8cca5ceefd6ee0de121ab8567e4074e3685f4158c360ec7a1ead8c6a81ac4fc")
+
+
+def _shadow_gpio_codegen_llvm(body, errors: list[str], *, compact: bool, expired_pwm: bool,
+                              incremental_shift: bool) -> list[str]:
+    """The same audit for pi32v2-llvm's listing. Only the configuration that was inspected is accepted."""
+    if compact or not expired_pwm or not incremental_shift:
+        errors.append("pi32v2-llvm shadow GPIO codegen is inspected only for noncompact expired-PWM incremental shift")
+        return errors
+    bit, latch, tick = body("fm1__sr_bit"), body("fm1__sr_latch"), body("fm1_input_tick")
+    bit_pattern = (r"r0 <<= r1\s+r0 = r0 >> 11\s+r0 = r0 & 0x10\s+"
+                   r"r1 = fm1__pa_out_shadow\s+r2 = \[r1\+0\]\s+r2 &= 4294967279\s+r0 \|= r2\s+"
+                   r"r2 = 0x50000\s+\[r2\+0\] = r0\s+r3 = r0 \| 0x8\s+\[r2\+0\] = r3\s+"
+                   r"r0 &= 4294967287\s+\[r2\+0\] = r0\s+\[r1\+0\] = r0\s+rts")
+    latch_pattern = (r"r0 = fm1__pa_out_shadow\s+r1 = \[r0\+0\]\s+r2 = r1 \| 0x2\s+r3 = 0x50000\s+"
+                     r"\[r3\+0\] = r2\s+r1 &= 4294967293\s+\[r3\+0\] = r1\s+\[r0\+0\] = r1\s+rts")
+    store = r"(?m)^\[[^\n]+\]\s*="
+    if len(re.findall(store, bit)) != 4 or re.search(r"\b(?:call|goto|if|ifs)\b", bit):
+        errors.append("unexpected additional bit-helper store or control transfer")
+    if len(re.findall(store, latch)) != 3 or re.search(r"\b(?:call|goto|if|ifs)\b", latch):
+        errors.append("unexpected additional latch-helper store or control transfer")
+    if not re.search(bit_pattern, bit):
+        errors.append("shadow bit codegen differs from inspected three-store target sequence")
+    if not re.search(latch_pattern, latch):
+        errors.append("shadow latch codegen differs from inspected two-store target sequence")
+    for name, text, expected in (("fm1__sr_bit", bit, LLVM_SHIFT_BIT_BODY),
+                                 ("fm1__sr_latch", latch, LLVM_SHIFT_LATCH_BODY),
+                                 ("fm1_input_tick", tick, LLVM_INCREMENTAL_SHIFT_TICK_BODY)):
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        if digest != expected and not (name == "fm1_input_tick" and digest in LLVM_INCREMENTAL_SHIFT_TICK_BODY_ALSO):
+            errors.append("target function body differs from inspected listing: " + name)
+    resync = re.search(r"r0 = 0x50000\s+r1 = \[r0\+0\]\s+r2 = fm1__pa_out_shadow\s+\[r2\+0\] = r1\s+"
+                       r"r0 = \[r0\+448\]\s+r1 = fm1__ph_out_shadow\s+\[r1\+0\] = r0\s+"
+                       r"r0 = 0\s+call fm1__led_lines", tick)
+    if not resync or tick.find("call fm1__led_lines") != resync.end() - len("call fm1__led_lines"):
+        errors.append("shadow resync codegen differs from inspected sequence before first LED call")
+    return errors
+
+
+def _shadow_gpio_codegen(candidate: Path, *, compact: bool = False, expired_pwm: bool = False,
+                         incremental_shift: bool = False) -> list[str]:
+    """Fail closed unless target listing matches the inspected 110 store sequence."""
+    errors: list[str] = []
+    listing = _read_text(candidate, "build/dinghy.s", errors)
+    def body(name: str) -> str:
+        m = re.search(r"(?ms)^" + re.escape(name) + r":.*?^\s*\.size\s+" + re.escape(name) + r"\s*,", listing)
+        if not m:
+            errors.append("missing target listing for " + name)
+            return ""
+        return "\n".join(line.split(";", 1)[0].strip() for line in m.group(0).splitlines())
+    if LLVM_TOOLCHAIN:
+        return _shadow_gpio_codegen_llvm(body, errors, compact=compact, expired_pwm=expired_pwm,
+                                         incremental_shift=incremental_shift)
+    bit = body("fm1__sr_bit")
+    latch = body("fm1__sr_latch")
+    # Exact examined register/dataflow pattern; other codegen is unqualified.
+    bit_pattern = (r"r2 &= -17\s+"
+                   r"r2 <= insert\(r1, p:4, l:1\)\s+"
+                   r"r1 = 0x50000\s+"
+                   r"r3 = r2 \| 0x8(?:\s+#)?\s+"
+                   r"\[r1\+0\] = r2\s+\[r1\+0\] = r3\s+"
+                   r"r2 &= -9\s+\[r1\+0\] = r2\s+\[r0\+(?:152|156)\] = r2")
+    if compact:
+        bit_pattern = (r"r2 = \[r0\+152\]\s+r2 = r2 & 0xFFFFFFE7\s+"
+                       r"r2 <= insert\(r1, p:4, l:1\)\s+r1 = 0x50000\s+"
+                       r"\[r1\+0\] = r2\s+r2 \|= 8\s+\[r1\+0\] = r2\s+"
+                       r"\[r0\+152\] = r2\s+rts")
+    latch_pattern = (r"r2 = r1 \| 0x2\s+r3 = 0x50000\s+"
+                     r"\[r3\+0\] = r2\s+r1 &= -3\s+"
+                     r"\[r3\+0\] = r1\s+\[r0\+(?:152|156)\] = r1")
+    if len(re.findall(r"(?m)^\[[^\n]+\]\s*=", bit)) != (3 if compact else 4) or re.search(r"\b(?:call|goto)\b", bit) or len(re.findall(r"\bif\s*\(", bit)) != 1:
+        errors.append("unexpected additional bit-helper store or control transfer")
+    if len(re.findall(r"(?m)^\[[^\n]+\]\s*=", latch)) != 3 or re.search(r"\b(?:call|goto|if)\b", latch):
+        errors.append("unexpected additional latch-helper store or control transfer")
+    if not re.search(bit_pattern, bit):
+        errors.append("shadow bit codegen differs from inspected " + ("two" if compact else "three") + "-store target sequence")
+    if not re.search(latch_pattern, latch):
+        errors.append("shadow latch codegen differs from inspected two-store target sequence")
+    tick = body("fm1_input_tick")
+    expected_bodies = {
+        "fm1__sr_bit": "5a6ea0ceae6492c69c0ac3bc7d63530ab3daad2a9cc1fdaa874d78a22fec91ec" if compact else "085e690520f18d21648413d262c0d0abbeef4c53267678ae404885888f9d0c7c",
+        "fm1__sr_latch": "2d86e844bfe26d40130d7447f5d74003cc22899c7b5d958ebfabcc5342fb6f7f",
+        "fm1_input_tick": "251c9bc6ce3a56a4a82fc99ff7ec14e061967117efc5c8d89b7fbf07283b205c",
+    }
+    if expired_pwm:
+        expected_bodies["fm1_input_tick"] = "48c26f36cb73f5df0a8249d06b5347b0dd7687529cf3147e6457d3002ddde02b"
+    if incremental_shift:
+        if compact or not expired_pwm:
+            errors.append("incremental shift requires the noncompact expired-PWM shadow audit")
+        expected_bodies["fm1_input_tick"] = INCREMENTAL_SHIFT_TICK_BODY
+        expected_bodies["fm1__sr_latch"] = INCREMENTAL_SHIFT_LATCH_BODY
+    also_1_0 = {"fm1__sr_bit": (INCREMENTAL_SHIFT_BIT_BODY_1_0,), "fm1__sr_latch": (INCREMENTAL_SHIFT_LATCH_BODY_1_0,),
+                "fm1_input_tick": INCREMENTAL_SHIFT_TICK_BODY_1_0 + INCREMENTAL_SHIFT_TICK_BODY_ALSO}
+    for name, text in (("fm1__sr_bit", bit), ("fm1__sr_latch", latch), ("fm1_input_tick", tick)):
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        also = also_1_0[name] if incremental_shift else ()
+        if digest != expected_bodies[name] and digest not in also:
+            errors.append("target function body differs from inspected listing: " + name)
+    resync_pattern = (r"r0 = 0x50000\s+r3 = \[r0\+0\]\s+\[r7\+152\] = r3\s+"
+                      r"r0 = \[r0\+448\]\s+r5 = r1 \^ r2\s+\[r7\+156\] = r0\s+"
+                      r"r0 = 0\s+call fm1__led_lines")
+    if incremental_shift:
+        # Inspected 3400 listing: same two port reads and shadow stores with
+        # renamed registers, plus the sign-extended column byte kept in r4.
+        # The 1.0 listings: the same, with both shadow stores 4 bytes later (152/156 -> 156/160).
+        resync_pattern = (r"r0 = 0x50000\s+r1 = \[r0\+0\]\s+\[r8\+(?:152\] = r1\s+r0 = \[r0\+448\]\s+\[r8\+156|"
+                          r"156\] = r1\s+r0 = \[r0\+448\]\s+\[r8\+160)\] = r0\s+r0 = 0\s+call fm1__led_lines")
+    resync = re.search(resync_pattern, tick)
+    if not resync or tick.find("call fm1__led_lines") != resync.end() - len("call fm1__led_lines"):
+        errors.append("shadow resync codegen differs from inspected sequence before first LED call")
+    return errors
+
 def audit_scanner(candidate: Path, require_original_gpio: bool = True,
-                  experimental_gpio_shift: bool = False, *, smk37: bool = False) -> dict[str, Any]:
+                  experimental_gpio_shift: bool = False, *, smk37: bool = False,
+                  shadow_gpio: bool = False, expired_pwm: bool = False, overrides: dict[str, int] | None = None) -> dict[str, Any]:
     """Check scanner roots and their decoded direct-call closure in RAM audio."""
     candidate = Path(candidate).resolve()
     errors: list[str] = []
@@ -273,7 +550,7 @@ def audit_scanner(candidate: Path, require_original_gpio: bool = True,
     bounds = _ram_bounds(symbols, errors)
     lo, hi = bounds if bounds else (0, 0)
     gpio_trace, gpio_errors = gpio_trace_contract(
-        candidate, experimental=experimental_gpio_shift)
+        candidate, experimental=experimental_gpio_shift, shadow=shadow_gpio, overrides=overrides)
     if not smk37:
         errors.extend(gpio_errors)
     roots = SMK_SCANNER_ROOTS if smk37 else SCANNER_REQUIRED_ROOTS
@@ -321,12 +598,19 @@ def audit_scanner(candidate: Path, require_original_gpio: bool = True,
         elif not bodies[name]:
             errors.append("required scanner disassembly body has no instructions: " + name)
 
+    if experimental_gpio_shift and not smk37:
+        errors.extend(_shadow_gpio_codegen(candidate, compact=True))
+    if shadow_gpio and not smk37:
+        errors.extend(_shadow_gpio_codegen(
+            candidate, expired_pwm=expired_pwm,
+            incremental_shift=_effective_macro(candidate, INPUT_PATH, "FM1_INPUT_INCREMENTAL_SHIFT", 0, overrides) == 1))
+
     for name, expected in (("FM1_TIMER5_RAM", 1), ("FM1_INPUT_SCANNER_RAM", 1)):
-        if _macro(candidate, POLICY_PATH, name) != expected:
+        if _effective_macro(candidate, POLICY_PATH, name, None, overrides) != expected:
             errors.append(f"unexpected selector: {name} must be {expected}")
-    if not smk37 and require_original_gpio and not experimental_gpio_shift:
+    if not smk37 and require_original_gpio and not experimental_gpio_shift and not shadow_gpio:
         for name in GPIO_INPUT_SELECTORS:
-            if _macro(candidate, INPUT_PATH, name, 0) != 0:
+            if _effective_macro(candidate, INPUT_PATH, name, 0, overrides) != 0:
                 errors.append(f"qualified scanner path requires {name}=0")
 
     return {
@@ -339,7 +623,7 @@ def audit_scanner(candidate: Path, require_original_gpio: bool = True,
         "scanner_functions": {name: symbols[name][0] for name in sorted(scanner_functions)},
         "direct_edges": edges,
         "inline_leaf_allowlist": list(SCANNER_INLINE_LEAVES),
-        "original_gpio_required": not smk37 and require_original_gpio and not experimental_gpio_shift,
+        "original_gpio_required": not smk37 and require_original_gpio and not experimental_gpio_shift and not shadow_gpio,
         # The SMK-37 report names its target; FM-1 reports keep their original shape.
         **({"target": "SMK-37 Pro"} if smk37 else {}),
         "experimental_gpio_shift": experimental_gpio_shift,
@@ -350,7 +634,7 @@ def audit_scanner(candidate: Path, require_original_gpio: bool = True,
     }
 
 
-def audit_vcf(candidate: Path) -> dict[str, Any]:
+def audit_vcf(candidate: Path, overrides: dict[str, int] | None = None) -> dict[str, Any]:
     """Check exact VCF render symbols and decoded direct edges in RAM audio."""
     candidate = Path(candidate).resolve()
     errors: list[str] = []
@@ -398,7 +682,7 @@ def audit_vcf(candidate: Path) -> dict[str, Any]:
 
     selector_values = []
     for relative in VCF_SELECTOR_PATHS:
-        value = _macro(candidate, relative, "FM1_PLAITS_VCF_RENDER_RAM")
+        value = _effective_macro(candidate, relative, "FM1_PLAITS_VCF_RENDER_RAM", None, overrides)
         selector_values.append(value)
         if value != 1:
             errors.append("VCF placement selector must be 1 in " + relative)
@@ -422,24 +706,38 @@ def audit_vcf(candidate: Path) -> dict[str, Any]:
 def audit_candidate(candidate: Path, *, scanner: bool | None = None,
                     vcf: bool | None = None, require_original_gpio: bool = True,
                     runtime_profile: bool = False,
-                    experimental_gpio_shift: bool = False, smk37: bool = False) -> dict[str, Any]:
+                    experimental_gpio_shift: bool = False, smk37: bool = False,
+                    shadow_gpio: bool = False, expired_pwm: bool = False, overrides: dict[str, int] | None = None) -> dict[str, Any]:
     """Run selected linked checks and classify qualification vs profiling.
 
     By default selector values in the candidate sources choose which checks
     run. Explicit scanner/vcf booleans are useful for negative offline audits.
     """
     candidate = Path(candidate).resolve()
-    selection = configured_selectors(candidate)
+    selection = configured_selectors(candidate, overrides)
     scanner_selected = selection["scanner"] if scanner is None else scanner
     vcf_selected = selection["vcf"] if vcf is None else vcf
     errors: list[str] = []
+    if overrides is not None:
+        for name, value in overrides.items():
+            if name not in AUDITED_SELECTOR_NAMES or type(value) is not int or value not in (0, 1):
+                errors.append(f"invalid effective selector: {name}={value!r}")
     gpio_trace, gpio_errors = gpio_trace_contract(
-        candidate, experimental=experimental_gpio_shift)
-    if not experimental_gpio_shift and not require_original_gpio:
+        candidate, experimental=experimental_gpio_shift, shadow=shadow_gpio, overrides=overrides)
+    if not experimental_gpio_shift and not shadow_gpio and not require_original_gpio:
         errors.append("the original GPIO guard can only be relaxed with --experimental-gpio-shift")
-    if experimental_gpio_shift and not scanner_selected:
+    if (shadow_gpio or experimental_gpio_shift) and smk37:
+        errors.append("experimental FM-1 GPIO modes cannot be used for SMK-37")
+    if (shadow_gpio or experimental_gpio_shift) and _effective_macro(candidate, INPUT_PATH, "FM1_INPUT_SHADOW_RESYNC", 0, overrides) != 1:
+        errors.append("experimental GPIO shadow requires FM1_INPUT_SHADOW_RESYNC=1")
+    if (experimental_gpio_shift or shadow_gpio) and not scanner_selected:
         errors.append("--experimental-gpio-shift requires the scanner RAM audit to be selected")
         errors.extend(gpio_errors)
+    if expired_pwm and (not shadow_gpio or smk37 or experimental_gpio_shift):
+        errors.append("expired PWM mode requires the noncompact FM-1 shadow audit")
+    # The selector lives in the FM-1's scanner header; the SMK-37 has its own scanner and does not compile it.
+    if not smk37 and selection["skip_expired_pwm"] != int(expired_pwm):
+        errors.append("expired PWM selector must match the explicit experimental audit mode")
     trace_values = {
         "FM1_RUNTIME_IRQ_PROFILE": selection["runtime_irq_profile"],
         "FM1_RUNTIME_CHUNK_PROFILE": selection["runtime_chunk_profile"],
@@ -449,11 +747,22 @@ def audit_candidate(candidate: Path, *, scanner: bool | None = None,
         if value not in (0, 1):
             errors.append(f"invalid runtime trace selector {name}: expected 0 or 1, got {value!r}")
     traces_enabled = any(value == 1 for value in trace_values.values())
-    if not scanner_selected and not vcf_selected and not experimental_gpio_shift:
+    if selection["scanner"] and scanner is False or selection["vcf"] and vcf is False:
+        errors.append("cannot suppress an enabled linked closure audit")
+    if traces_enabled and not runtime_profile:
+        errors.append("runtime trace selectors must be off for qualification; use --runtime-profile only for diagnostic builds")
+    if runtime_profile and not traces_enabled:
+        errors.append("--runtime-profile requires an enabled runtime trace selector")
+    if not scanner_selected and not vcf_selected and not experimental_gpio_shift and not shadow_gpio:
+        if not smk37:
+            errors.extend(gpio_errors)
         return {
             "schema": "fm1.runtime-ram-build-audit/v1",
             "candidate": str(candidate),
+            "selector_source_sha256": _selector_source_hashes(candidate),
+            "effective_overrides": overrides,
             "selected": {"scanner": False, "vcf": False},
+            "selectors": selection,
             "classification": "not-selected",
             "qualification_eligible": False,
             "trace_selectors_enabled": traces_enabled,
@@ -464,11 +773,11 @@ def audit_candidate(candidate: Path, *, scanner: bool | None = None,
             "passed": not errors,
         }
 
-    if traces_enabled and not runtime_profile:
-        errors.append("runtime trace selectors must be off for qualification; use --runtime-profile only for diagnostic builds")
-    if runtime_profile and not traces_enabled:
-        errors.append("--runtime-profile requires FM1_RUNTIME_IRQ_PROFILE=1 or FM1_RUNTIME_CHUNK_PROFILE=1")
-    if experimental_gpio_shift:
+    if expired_pwm:
+        classification = "experimental-expired-pwm"
+    elif shadow_gpio:
+        classification = "experimental-gpio-shadow"
+    elif experimental_gpio_shift:
         classification = ("experimental-gpio-shift-diagnostic-profile-only"
                           if runtime_profile and traces_enabled
                           else "experimental-gpio-shift")
@@ -477,14 +786,14 @@ def audit_candidate(candidate: Path, *, scanner: bool | None = None,
 
     # Scanner/VCF placement builds retain the original GPIO path by default,
     # even if the scanner itself is not selected for linked-closure checking.
-    if require_original_gpio and not experimental_gpio_shift and not scanner_selected:
+    if require_original_gpio and not experimental_gpio_shift and not shadow_gpio and not scanner_selected:
         for name in GPIO_INPUT_SELECTORS:
-            if _macro(candidate, INPUT_PATH, name, 0) != 0:
+            if _effective_macro(candidate, INPUT_PATH, name, 0, overrides) != 0:
                 errors.append(f"qualified RAM placement requires {name}=0")
 
     scanner_report = audit_scanner(candidate, require_original_gpio,
-                                   experimental_gpio_shift, smk37=smk37) if scanner_selected else None
-    vcf_report = audit_vcf(candidate) if vcf_selected else None
+                                   experimental_gpio_shift, smk37=smk37, shadow_gpio=shadow_gpio, expired_pwm=expired_pwm, overrides=overrides) if scanner_selected else None
+    vcf_report = audit_vcf(candidate, overrides) if vcf_selected else None
     if scanner_report:
         errors.extend(scanner_report["errors"])
     if vcf_report:
@@ -492,6 +801,8 @@ def audit_candidate(candidate: Path, *, scanner: bool | None = None,
     return {
         "schema": "fm1.runtime-ram-build-audit/v1",
         "candidate": str(candidate),
+        "selector_source_sha256": _selector_source_hashes(candidate),
+        "effective_overrides": overrides,
         "selected": {"scanner": bool(scanner_selected), "vcf": bool(vcf_selected)},
         "selectors": selection,
         "classification": classification,
@@ -509,6 +820,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path,
                         help="linked source/build directory containing build/dinghy.{bin,dis,symbols}")
+    parser.add_argument("--artifact-dir", type=Path, required=True,
+                        help="exact build output directory with verified build-settings and linked audit")
+    parser.add_argument("--expired-pwm", action="store_true", help="audit inspected expired-PWM experiment")
+    parser.add_argument("--shadow-gpio", action="store_true",
+                        help="audit exact experimental noncompact shadow path")
     parser.add_argument("--scanner", action="store_true", default=None,
                         help="audit scanner RAM closure even if its source selector is off")
     parser.add_argument("--vcf", action="store_true", default=None,
@@ -524,12 +840,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path,
                         help="report path (default: candidate/build/runtime-ram-audit.json)")
     args = parser.parse_args(argv)
-    report = audit_candidate(args.candidate, scanner=args.scanner, vcf=args.vcf,
-                             runtime_profile=args.runtime_profile,
-                             experimental_gpio_shift=args.experimental_gpio_shift,
-                             smk37=args.target == "smk37")
-    output = args.output or (args.candidate / "build" / "runtime-ram-audit.json")
+    candidate = args.candidate.resolve()
+    artifact_dir = args.artifact_dir.resolve()
+    try:
+        overrides = verified_offline_overrides(candidate, artifact_dir, args.target)
+    except ValueError as exc:
+        parser.error(str(exc))
+    with tempfile.TemporaryDirectory(prefix="offline-ram-audit-") as temp:
+        audit_root = Path(temp)
+        (audit_root / "firmware").symlink_to(candidate / "firmware", target_is_directory=True)
+        (audit_root / "build").symlink_to(artifact_dir, target_is_directory=True)
+        report = audit_candidate(audit_root, scanner=args.scanner, vcf=args.vcf,
+                                 runtime_profile=args.runtime_profile,
+                                 experimental_gpio_shift=args.experimental_gpio_shift,
+                                 smk37=args.target == "smk37", shadow_gpio=args.shadow_gpio, expired_pwm=args.expired_pwm,
+                                 overrides=overrides)
+        report["candidate"] = str(candidate)
+    output = args.output or (artifact_dir / "offline-runtime-ram-audit.json")
     output = output.resolve()
+    if output == (artifact_dir / "runtime-ram-audit.json").resolve():
+        parser.error("output must not overwrite the attested build report")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

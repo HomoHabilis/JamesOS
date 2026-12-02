@@ -85,6 +85,19 @@ int main(void)
     out_n = 0u; br_playing = 0u; render(2u);
     assert(count(0x90u) + 1u >= count(0x80u) && count(0x90u) <= count(0x80u));
 
+    /* A chord step sends all its notes on the track's channel, and ends all of them. */
+    setup(); br_part[0].step[0] = BR_NOTE_STEP(60u, 100u) | 4u | 7u << 5 | 11u << 10;   /* C E G B */
+    br_playing = 1u; render(2u);
+    assert(count(0x90u) == 4u && !count(0x80u));
+    {
+        uint32_t seen = 0u;
+        for (i = 0u; i < out_n; ++i) if (out[i].status == 0x90u)
+            seen |= 1u << (out[i].d1 - 60u);
+        assert(seen == (1u | 1u << 4 | 1u << 7 | 1u << 11));
+    }
+    out_n = 0u; br_playing = 0u; render(2u);
+    assert(count(0x80u) == 4u);
+
     /* The track's channel is the output channel; OFF sends nothing. */
     setup(); br_midi_channel_set(0u, 5u); br_playing = 1u; render(blocks);
     assert(count(0x94u) >= 4u && !count(0x90u));
@@ -141,41 +154,37 @@ int main(void)
     br_midi_clock_out = 1u; br_midi_clock_enabled = 1u; render(8u); assert(!out_n);
     br_midi_clock_enabled = 0u;
 
-    /* CLOCK OUT on MIDI 1 and CLOCK SOURCE on TEMPO: never both on, saved with the project. */
+    /* USB OUT, the fourth setup page (TEMPO, MIDI 1, MIDI 2, USB OUT): USB AUDIO = MASTER or FULL and
+     * CLOCK OUT = OFF or SEND, both saved with the project. CLOCK OUT and TEMPO's CLOCK SOURCE are never both on. */
     {
         br_session_t s;
-        br_app_init(); fm1_ms = 5000u; br_midi_clock_out = br_midi_clock_enabled = 0u;
-        br_ui.page = BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX] = 7u;
-        { br_control_t c = br_control(3u); assert(!strcmp(c.label, "CLOCK OUT") && !strcmp(c.text, "OFF") && c.high == 1); }
-        br_control_turn(3u, 1); assert(br_midi_clock_out == 1u && !br_midi_clock_enabled);
-        { br_control_t c = br_control(3u); assert(!strcmp(c.text, "SEND")); }
+        br_app_init(); fm1_ms = 9000u; fm1_usb_audio_full = 0u; br_midi_clock_out = br_midi_clock_enabled = 0u;
+        br_ui.page = BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX] = 8u;
+        br_select_screen(1); assert(br_ui.screen[BR_PAGE_MIX] == 9u && !strcmp(br_header_title(), "USB OUT"));
+        { br_control_t c = br_control(0u); assert(!strcmp(c.label, "USB AUDIO") && !strcmp(c.text, "MASTER") && c.high == 1); }
+        { br_control_t c = br_control(1u); assert(!strcmp(c.label, "CLOCK OUT") && !strcmp(c.text, "OFF") && c.high == 1); }
+        { br_control_t c = br_control(2u); assert(!c.label[0]); }
+        br_control_turn(2u, 1); br_control_turn(3u, 1);
+        assert(!fm1_usb_audio_full && !br_midi_clock_out);            /* the empty knobs do nothing */
+        br_control_turn(0u, 1); assert(fm1_usb_audio_full == 1u);
+        { br_control_t c = br_control(0u); assert(!strcmp(c.text, "FULL")); }
+        fm1_ms += 1000u;
+        br_control_turn(1u, 1); assert(br_midi_clock_out == 1u && !br_midi_clock_enabled);
+        { br_control_t c = br_control(1u); assert(!strcmp(c.text, "SEND")); }
         assert(br_capture(&s) && br_session_valid(&s));
-        br_midi_clock_out = 0u; assert(br_restore(&s) && br_midi_clock_out == 1u && !br_midi_clock_enabled);
+        fm1_usb_audio_full = 0u; br_midi_clock_out = 0u;
+        assert(br_restore(&s) && fm1_usb_audio_full == 1u && br_midi_clock_out == 1u && !br_midi_clock_enabled);
         br_ui.screen[BR_PAGE_MIX] = 2u; fm1_ms += 1000u;
         { br_control_t c = br_control(2u); assert(!strcmp(c.label, "CLOCK SOURCE")); }
         br_control_turn(2u, 1); assert(br_midi_clock_enabled == 1u && !br_midi_clock_out);
-        br_ui.screen[BR_PAGE_MIX] = 7u; fm1_ms += 1000u;
-        br_control_turn(3u, 1); assert(br_midi_clock_out == 1u && !br_midi_clock_enabled);
+        br_ui.screen[BR_PAGE_MIX] = 9u; fm1_ms += 1000u;
+        br_control_turn(1u, 1); assert(br_midi_clock_out == 1u && !br_midi_clock_enabled);
         br_midi_clock_enabled = 1u;                               /* both set by hand: the save keeps RECEIVE */
         assert(br_capture(&s)); br_midi_clock_out = 0u; br_midi_clock_enabled = 0u;
         assert(br_restore(&s) && br_midi_clock_enabled == 1u && !br_midi_clock_out);
-        br_midi_clock_enabled = 0u; br_midi_clock_out = 0u;
-        assert(br_capture(&s) && br_restore(&s) && !br_midi_clock_out);
-    }
-    /* USB AUDIO: MASTER or FULL on the fourth setup page (TEMPO, MIDI 1, MIDI 2, USB AUDIO), saved with the project. */
-    {
-        br_session_t s;
-        br_app_init(); fm1_ms = 9000u; fm1_usb_audio_full = 0u;
-        br_ui.page = BR_PAGE_MIX; br_ui.screen[BR_PAGE_MIX] = 8u;
-        br_select_screen(1); assert(br_ui.screen[BR_PAGE_MIX] == 9u);
-        { br_control_t c = br_control(0u); assert(!strcmp(c.label, "USB AUDIO") && !strcmp(c.text, "MASTER") && c.high == 1); }
-        { br_control_t c = br_control(1u); assert(!c.label[0]); }
-        br_control_turn(1u, 1); assert(!fm1_usb_audio_full);           /* the empty knobs do nothing */
-        br_control_turn(0u, 1); assert(fm1_usb_audio_full == 1u);
-        { br_control_t c = br_control(0u); assert(!strcmp(c.text, "FULL")); }
-        assert(br_capture(&s) && br_session_valid(&s));
-        fm1_usb_audio_full = 0u; assert(br_restore(&s) && fm1_usb_audio_full == 1u);
-        br_control_turn(0u, -1); assert(!fm1_usb_audio_full);
+        br_midi_clock_enabled = 0u;
+        fm1_ms += 1000u; br_control_turn(0u, -1); assert(!fm1_usb_audio_full);
+        assert(br_capture(&s) && br_restore(&s) && !br_midi_clock_out && !fm1_usb_audio_full);
         br_select_screen(1); assert(br_ui.screen[BR_PAGE_MIX] == 2u);
         br_select_screen(-1); assert(br_ui.screen[BR_PAGE_MIX] == 9u);
     }

@@ -1,4 +1,3 @@
-/* Experimental reviewed project deletion protocol; not connected to MIDI. */
 #ifndef PROJECT_DELETE_PROTOCOL_H
 #define PROJECT_DELETE_PROTOCOL_H
 #include "project_delete_gate.h"

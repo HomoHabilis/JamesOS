@@ -91,17 +91,42 @@ static int fm1_vp_target_timer(void *opaque)
 
 /* The fingerprint matched the early 1481 source-7 396 MHz gate. Register
  * checks do not measure frequency, analog rail voltage, or power-good. */
-static int fm1_vp_target_eligible(void *opaque, const fm1_vp_sample_t *sample)
+static int fm1_vp_target_clock_ok(void)
 {
-    fm1_vp_target_t *target = (fm1_vp_target_t *)opaque;
-    if (!fm1_vp_entry_profile_eligible(target->p3, target->rst_src, sample)) return 0;
-    if (!fm1_vp_clock_profile_eligible(
+    return fm1_vp_clock_profile_eligible(
         *(volatile uint32_t *)(uintptr_t)0x10008u,
         *(volatile uint32_t *)(uintptr_t)0x1000cu,
         *(volatile uint32_t *)(uintptr_t)0x10014u,
         *(volatile uint32_t *)(uintptr_t)0x119a8u,
-        *(volatile uint32_t *)(uintptr_t)0x119acu)) return 0;
-    return 1;
+        *(volatile uint32_t *)(uintptr_t)0x119acu);
+}
+/* Both products, one rule: the step runs on every normal start, only at the
+ * 396 MHz clock profile. fm1_vp_run has already required a safe regulator mode and no earlier P33
+ * timeout; every write is read back. The starting values of the 11 supply registers are recorded,
+ * not required: the step changes only its own bits of each register. */
+static int fm1_vp_target_eligible(void *opaque, const fm1_vp_sample_t *sample)
+{
+    (void)opaque; (void)sample;
+    return fm1_vp_target_clock_ok();
+}
+
+/* Read-only entry check before any attempt is recorded (both products, every normal start): read the
+ * 11 supply registers into `seen`, then require no P33 timeout, a safe regulator mode and the 396 MHz
+ * clock profile. Returns FM1_VP_OK or the code fm1_vp_run would stop with. A refusal writes nothing
+ * and records no attempt, so it never sends a later start (for example the one after an install
+ * that sets 396 MHz) to rescue by itself; the caller enters rescue with this start's reason. */
+static uint32_t fm1_vp_target_entry_check(fm1_vp_target_t *target, fm1_vp_sample_t *seen)
+{
+    uint32_t i, mode;
+    for (i = 0u; i < FM1_VP_COUNT; ++i) seen->raw[i] = FM1_VP_UNKNOWN;
+    for (i = 0u; i < FM1_VP_COUNT; ++i)
+        if (!fm1_p33_checked_read(&target->bus, fm1_vp_reg(i), &seen->raw[i]) || seen->raw[i] > 0xffu)
+            return FM1_VP_READ_ERROR;
+    if (target->bus.timeouts) return FM1_VP_READ_ERROR;
+    mode = seen->raw[0] & 0x0cu;
+    if (mode != 0x04u && mode != 0x08u) return FM1_VP_UNSAFE_MODE;
+    if (!fm1_vp_target_clock_ok()) return FM1_VP_INELIGIBLE;
+    return FM1_VP_OK;
 }
 
 static fm1_vp_io_t fm1_vp_target_ops(fm1_vp_target_t *target)

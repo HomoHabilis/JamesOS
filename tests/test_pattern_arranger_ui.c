@@ -7,13 +7,13 @@
 #define DINGHY_HOST 1
 #define BR_PATTERN_TEST_IRQ_TRACK 1
 #define DINGHY_DEVICE_SAVE_TEST 1
-#define BR_PATTERN_SONG_EXPERIMENT 1
+#define BR_PATTERN_SONG 1
 #define BR_PATTERN_OWNER_HOST 1
-#define BR_PATTERN_BANK_EXPERIMENT 1
+#define BR_PATTERN_BANK 1
 #define BR_PATTERN_SNAPSHOT_MONOLITHIC_TEST 1
-#define FM1_PATTERN_TICK_CLAIM_PROTOTYPE 1
-#define BR_MIDI_CLOCK_EXPERIMENT 1
-#define FM1_PATTERN_AUDIO_IRQ_PROTOTYPE 1
+#define FM1_PATTERN_TICK_CLAIM 1
+#define BR_MIDI_CLOCK 1
+#define FM1_PATTERN_AUDIO_IRQ 1
 #define UI_REFRESH_TEST_COUNTERS 1
 #define main host_unused_main
 #include "../firmware/src/dinghy.c"
@@ -98,6 +98,11 @@ static void key(unsigned pattern)    /* a black key tap (SMK-37 Pro: the pad of 
     fm1_in.notes &= ~(1u << k); tick();
 }
 static void settle(unsigned n) { while (n--) tick(); }
+static void wkey(unsigned k)         /* a tap of key k (a white key) */
+{
+    fm1_in.notes |= 1u << k; host_note_pressed |= 1u << k; tick();
+    fm1_in.notes &= ~(1u << k); tick();
+}
 static void quiet(void) { br_ui.message_until = fm1_ms; br_ui.redraw = 1u; settle(120); }
 static unsigned view(void) { return BR_ARR_VIEW; }
 static const char *knob_text(unsigned k) { br_control_t c = br_control(k); return c.text ? c.text : ""; }
@@ -265,8 +270,9 @@ static void mode_transition_test(void)
         }
         CHECK(!memcmp(expected, fb, sizeof expected));
         /* Full-height sequencer-style tiles increase the mode-transition
-         * traffic; retain a bounded redraw budget. */
-        CHECK(ui_test_lcd_pixel_bytes < 105000u);
+         * traffic; retain a bounded redraw budget. ARRANGE has two screens (BLOCK), so the page dots
+         * are drawn too: one more 240 x 16 band, 7680 bytes (SMK-37 Pro: 109536 in all). */
+        CHECK(ui_test_lcd_pixel_bytes < 112000u);
     }
 }
 
@@ -571,7 +577,11 @@ int main(void)
         n = run_bars(1, heard, block);
         printf("one bar while playing: %llu bytes in %u blits\n", (unsigned long long)(ui_test_lcd_pixel_bytes - bytes),
                ui_test_lcd_blits - blits);
-        CHECK(ui_test_lcd_pixel_bytes - bytes < 24000u);
+        /* A bar that changes pattern redraws the ribbon: 37 to 48 KB, measured over five bars with the
+         * swap one block late (as it was) and on the bar line (as it is). The bound was 24000 and held
+         * only because, with the late swap, this window closed before the redraw of its own bar line
+         * (1206 bytes here, about 47 KB in each bar after). The redraw itself is unchanged. */
+        CHECK(ui_test_lcd_pixel_bytes - bytes < 52000u);
     }
     /* Edit while it plays: insert pattern 5 at the cursor (block 2, in the loop's first position:
      * before the loop), the playhead keeps its block, the cursor steps past. */
@@ -586,7 +596,48 @@ int main(void)
     CHECK(br_arr_at() == 2u);
     /* A source change is refused during playback, keeping the song and queued pattern safe. */
     knob(3, -1); CHECK(view() == 1u && !strcmp(br_ui.message, "STOP TO CHANGE MODE"));
-    button(BTN_SEQ); CHECK(view() == 1u);
+    /* SEQ steps to the BLOCK screen and back; the view stays ARRANGE. */
+    button(BTN_SEQ); CHECK(view() == 1u && br_ui.screen[BR_PAGE_PS] == 1u && !strcmp(br_header_title(), "BLOCK"));
+    {
+        /* The cursor is on a gap (block 3 starts after it): the knobs show a dash and refuse. */
+        unsigned at, white_keep[7];
+        CHECK(br_arr_gap() && !strcmp(knob_text(0), "-") && !strcmp(br_control(1).label, "FILL"));
+        raw_knob(1, 1); CHECK(!strcmp(br_ui.message, "NO BLOCK HERE"));
+        button(BTN_SEQ); CHECK(br_ui.screen[BR_PAGE_PS] == 0u && !strcmp(br_header_title(), "ARRANGER"));
+        raw_knob(0, 1); CHECK(!br_arr_gap()); at = br_arr_at();
+        button(BTN_SEQ); CHECK(br_ui.screen[BR_PAGE_PS] == 1u);
+        CHECK(!strcmp(br_control(0).label, "MUTES") && !strcmp(knob_text(0), "NONE") && !strcmp(knob_text(1), "OFF") &&
+              !strcmp(br_control(2).label, "SONG A") && !strcmp(knob_text(2), "0") && !strcmp(br_control(3).label, "SONG B"));
+        /* MUTES steps through the four usual sets; a white key toggles one track or drum lane. */
+        raw_knob(0, 1); CHECK(fm1_arr_get_block(s, at, FM1_ARR_MUTE) == 0x78u && !strcmp(knob_text(0), "DRUMS"));
+        raw_knob(0, 1); CHECK(fm1_arr_get_block(s, at, FM1_ARR_MUTE) == 0x07u && !strcmp(knob_text(0), "SYNTHS"));
+        raw_knob(0, 1); raw_knob(0, 1); CHECK(fm1_arr_get_block(s, at, FM1_ARR_MUTE) == 0x7Fu && !strcmp(knob_text(0), "ALL"));
+        raw_knob(0, -1); raw_knob(0, -1); raw_knob(0, -1); raw_knob(0, -1); CHECK(!fm1_arr_get_block(s, at, FM1_ARR_MUTE));
+        {
+            unsigned white[7], n_white = 0;
+            for (unsigned k = 0; k < 27u && n_white < 7u; ++k) if (!br_black_key(k) && br_key_place(k) == n_white) white[n_white++] = k;
+            CHECK(n_white == 7u); memcpy(white_keep, white, sizeof white_keep);
+            wkey(white[1]); CHECK(fm1_arr_get_block(s, at, FM1_ARR_MUTE) == 2u && !strcmp(knob_text(0), "-2- ----"));
+            wkey(white[6]); CHECK(fm1_arr_get_block(s, at, FM1_ARR_MUTE) == 0x42u && !strcmp(knob_text(0), "-2- ---4"));
+            wkey(white[1]); wkey(white[6]); CHECK(!fm1_arr_get_block(s, at, FM1_ARR_MUTE));
+        }
+        /* FILL and the SONG values. */
+        raw_knob(1, 1); CHECK(fm1_arr_get_block(s, at, FM1_ARR_FILL) == 1u && !strcmp(knob_text(1), "LAST BAR"));
+        raw_knob(1, 5); CHECK(fm1_arr_get_block(s, at, FM1_ARR_FILL) == 3u && !strcmp(knob_text(1), "LAST 4"));
+        raw_knob(1, -5); CHECK(!fm1_arr_get_block(s, at, FM1_ARR_FILL));
+        raw_knob(2, 100); CHECK(fm1_arr_get_block(s, at, FM1_ARR_SONG_A) == 100u && !strcmp(knob_text(2), "100"));
+        raw_knob(3, 200); CHECK(fm1_arr_get_block(s, at, FM1_ARR_SONG_B) == 127u && !strcmp(knob_text(3), "127"));
+        /* The pattern keys still work here: no pattern change was made by the white keys. */
+        raw_knob(1, 1); wkey(white_keep[0]); wkey(white_keep[3]);
+        button(BTN_SEQ); quiet(); shot("arr-block-marks"); button(BTN_SEQ);
+        wkey(white_keep[0]); wkey(white_keep[3]); raw_knob(1, -1);
+        CHECK(!fm1_arr_get_block(s, at, FM1_ARR_MUTE) && !fm1_arr_get_block(s, at, FM1_ARR_FILL));
+        quiet(); shot("arr-block-screen");
+        raw_knob(2, -200); raw_knob(3, -200);
+        CHECK(!fm1_arr_get_block(s, at, FM1_ARR_SONG_A) && !fm1_arr_get_block(s, at, FM1_ARR_SONG_B));
+        button(BTN_SEQ); CHECK(br_ui.screen[BR_PAGE_PS] == 0u);
+        raw_knob(0, -1); CHECK(br_arr_gap() && br_arr_at() == 2u);
+    }
     button(BTN_PLAY); settle(40); CHECK(!br_playing && !s->song_enabled);
     knob(3, -1); CHECK(view() == 0u && !strcmp(br_ui.message, "NOW IN PATTERN MODE"));
     knob(3, 1); CHECK(view() == 1u && !strcmp(br_ui.message, "NOW IN ARRANGER MODE"));

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#define BR_MODEL_MOD_EXPERIMENT 1
+#define BR_MODEL_MOD 1
 #define FM1_PLAITS_PREWARM_MODEL 0
 #include <assert.h>
 #include "instrument_poly_source.h"

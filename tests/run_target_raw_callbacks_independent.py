@@ -20,5 +20,5 @@ with tempfile.TemporaryDirectory(prefix='fm1-raw-') as td:
     (d/'target_raw_extracted.inc').write_text(body)
     for opt in ('-O0','-O2'):
         for deletion in (False,True):
-            exe=d/('test'+opt[1:]+str(deletion)); flags=['-DFM1_PATTERN_DELETE_EXPERIMENT=1','-DFM1_PATTERN_RUNTIME_TARGET_LINK_ONLY=1'] if deletion else []
+            exe=d/('test'+opt[1:]+str(deletion)); flags=['-DFM1_PATTERN_DELETE=1','-DFM1_PATTERN_RUNTIME_TARGET_LINK_ONLY=1'] if deletion else []
             subprocess.run(['cc','-std=c11',opt,'-DDINGHY_HOST=1',*flags,'-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(d),str(root/'tests/test_target_raw_callbacks_independent.c'),'-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)

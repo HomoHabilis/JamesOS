@@ -40,9 +40,29 @@
 #ifndef RV2_LINE_STRUCT       /* 1: per-line state as an array of structs */
 #define RV2_LINE_STRUCT 0
 #endif
+#ifndef RV2_LOUD_MAX          /* 1: the quiet detector keeps the largest line write instead of testing each (same result) */
+#define RV2_LOUD_MAX 1
+#endif
+#ifndef RV2_LINE_PTR          /* 1 (with RV2_LINE_STRUCT): each line holds a pointer to its ring, not an offset (same result) */
+#define RV2_LINE_PTR 1
+#endif
+#ifndef RV2_FUSE_SHELF        /* 1: the loop shelf runs inside the line-read loop (same result) */
+#define RV2_FUSE_SHELF 1
+#endif
 #ifndef RV2_INT_READS         /* 1: lines 1,3,5,7 read at integer delay, unmodulated */
 #define RV2_INT_READS 0
 #endif
+#ifndef RV2_LINE_GAIN         /* how much hotter than the prototype (1) the lines run: input gain times this, output
+                               * gain divided by it. The lines' rounding noise is fixed in their own units (it reaches
+                               * the output as hiss, about 5 units RMS at 1), so it falls by this factor. At 4 a single
+                               * full-scale track at full send peaks at 13,000 to 28,000 in the lines (knee 24,575). */
+#define RV2_LINE_GAIN 4
+#endif
+#ifndef RV2_TAIL_FADE         /* 1: the tail ends with a 0.37 s output fade and a clear; 0: the prototype's end mode
+                               * (truncating quantisers), which stops the residue within 0.15 s and is heard as a cut */
+#define RV2_TAIL_FADE 1
+#endif
+#define RV2_FADE_FRAMES 16384u /* 44.1 kHz frames; the gain is 2 * frames left, Q15 */
 #ifndef RV2_RAM               /* firmware: __attribute__((section(".ram_audio"))) */
 #define RV2_RAM
 #endif
@@ -112,7 +132,7 @@ typedef struct {
     int32_t target_q16[RV2_LINES];     /* read lengths, Q16 core samples */
     int32_t a[RV2_LINES], b[RV2_LINES], dd[RV2_LINES];   /* loop shelf, Q15 */
     int32_t hp_c;                      /* shared HP, Q15 */
-    int32_t gin_q12, gout_q10, width_q15;
+    int32_t gin_q12, gout_q10, width_q15;              /* both carry RV2_LINE_GAIN: gin times it, gout divided by it */
     int32_t ap_g[2], sw_g;             /* input diffusers (pairs), swell APs, Q15 */
     int32_t er_g, er_t[4];             /* early taps: Q12 gain, delays (core samples) */
     int32_t mod_depth_q8, pre_target;
@@ -122,7 +142,12 @@ typedef struct {
 #if RV2_LINE_STRUCT
 typedef struct {
     int32_t d, inc, s, e, es, yap, a, b, dd;
+#if RV2_LINE_PTR
+    uint16_t wpos, blen;
+    int16_t *buf;                      /* the line's ring in pool16 */
+#else
     uint16_t wpos, off, blen, pad;
+#endif
 } rv2_line_t;
 #define RV2_LN(st, i, f) ((st)->ln[i].f)
 #else
@@ -155,6 +180,9 @@ typedef struct {
     int32_t dec_h[11], up_l[6], up_r[6];           /* rate-conversion history */
     uint32_t bloom, end, loud, idle, configured;
     uint32_t quiet, since_input, cap, rt_slow, floor_blocks, blk_abs;
+#if RV2_TAIL_FADE
+    uint32_t fade;                                 /* 0 off, else frames left + 1 */
+#endif
     int32_t blk_peak, peak_in;
     int32_t peak_line;                             /* host diagnostic only */
 } rv2_state_t;

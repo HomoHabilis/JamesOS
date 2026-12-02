@@ -17,8 +17,9 @@ volatile uint32_t br_solo_mask, br_global_beat;
 volatile uint32_t br_step_pos[BR_PARTS];
 volatile uint32_t br_quiet_part[BR_PARTS];
 volatile uint32_t br_arp_on;
+volatile uint32_t br_chord_voice_room = 3u;   /* the device foreground recomputes it every millisecond */
 volatile uint32_t br_gf_kick;
-volatile uint32_t br_punch_effect, br_punch_loop_len;
+volatile uint32_t br_punch_effect, br_punch_loop_len, br_punch_mode;
 br_arp_keys_t br_arp_keys[BR_SYNTH_PARTS];
 volatile br_arp_rec_t br_arp_rec[BR_ARP_REC_SLOTS];
 volatile uint32_t br_arp_rec_write, br_arp_rec_read;
@@ -36,3 +37,4 @@ int32_t br_comp_key[BR_PARTS][BR_BLOCK];
 #include "instrument_presets.c"
 #include "instrument_audio.c"
 #include "instrument_fx.c"
+#include "instrument_trace.c"

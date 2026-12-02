@@ -5,11 +5,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#ifndef FM1_LIBC_WORD_BULK
-#define FM1_LIBC_WORD_BULK 1
-#endif
 
-#if FM1_LIBC_WORD_BULK
 /* Ordinary RAM only, as required by these non-volatile libc interfaces.
  * Never form an unaligned word access or read outside the requested span. */
 typedef uint32_t fm1_alias_word_t __attribute__((__may_alias__));
@@ -78,45 +74,6 @@ void *memmove(void *d, const void *s, size_t n)
     }
     return d;
 }
-#else
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, size_t n)
-{
-    unsigned char *p = d;
-    const unsigned char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-void *memmove(void *d, const void *s, size_t n)
-{
-    unsigned char *p = d;
-    const unsigned char *q = s;
-    uintptr_t dst = (uintptr_t)p;
-    uintptr_t src = (uintptr_t)q;
-    unsigned i;
-
-    if (dst == src || n == 0u)
-        return d;
-    if (dst < src || dst - src >= n) {
-        for (i = 0; i < n; i++)
-            p[i] = q[i];
-    } else {
-        while (n--)
-            p[n] = q[n];
-    }
-    return d;
-}
-
-#endif
 
 int memcmp(const void *a, const void *b, size_t n)
 {

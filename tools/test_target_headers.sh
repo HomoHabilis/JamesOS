@@ -40,7 +40,7 @@ done
 "$CXX" $CXXFLAGS $TARGET_INCLUDES -Dstmlib=plaits_stmlib \
     -c firmware/plaits/plaits_c_api.cc -o "$OUT/plaits_c_api.o"
 "$CXX" $CXXFLAGS $TARGET_INCLUDES -Dstmlib=plaits_stmlib \
-    -c firmware/plaits/plaits_kit_c_api.cc -o "$OUT/plaits_kit_c_api.o"
+    -c firmware/plaits_kit/plaits_kit_c_api.cc -o "$OUT/plaits_kit_c_api.o"
 "$CXX" $CXXFLAGS $TARGET_INCLUDES -Dstmlib=plaits_stmlib \
     -c firmware/plaits/upstream/plaits/dsp/voice.cc -o "$OUT/plaits_compact_voice.o"
 "$CXX" $CXXFLAGS $TARGET_INCLUDES -Dstmlib=plaits_stmlib \

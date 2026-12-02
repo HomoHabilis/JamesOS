@@ -1,13 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Parameter graphics, batch D: sequencer and arp. HD only.
- * Guide: PARAM-GRAPHICS-BUILD.md. Designs D21 SEQUENCER TILES (in the HD
- * branch of br_draw_seq_control, instrument_ui.c; not widget kinds),
- * D22 STEPS, D23 SPEED, D24 QUANTIZE, D25 OCTAVES, D26 ARP GATE.
- * Owns: this file; bw_steps, bw_speed, bw_quantize, bw_octaves, bw_arp_gate;
- * br_param_widget_d, br_param_variant_d, br_param_env_d, br_param_animated_d.
- * Also edits the HD branch of br_draw_seq_control (the NOTE / LENGTH /
- * VELOCITY / CONDITION blocks).
- *
  * Included twice: from instrument_widgets.c for the drawing half, and from
  * instrument_ui.c (BR_PARAM_HOOKS defined) for the mapping hooks, which may
  * use every mapping helper defined above br_control_widget. */

@@ -441,7 +441,7 @@ SMK_SCREENS = {
 SMK_PREVIEW_SOURCE = (
     '#define DINGHY_SMK_PREVIEW 1\n'
     '#define DINGHY_DEVICE_SAVE_TEST 1\n'
-    '#define BR_PATTERN_SONG_EXPERIMENT 1\n'
+    '#define BR_PATTERN_SONG 1\n'
     '#include "{dinghy}"\n'
     'fm1_pattern_song br_ps_state = {{.used = 7, .queued = FM1_PATTERN_NONE}};\n'
     'int br_ps_select(uint32_t target) {{ br_ps_state.active = target; return 1; }}\n'
@@ -561,7 +561,7 @@ def build_smk(binary, root=None):
     source = binary.parent / (binary.name + '-smk-preview.c')
     source.write_text(SMK_PREVIEW_SOURCE.format(dinghy=root / 'firmware/src/dinghy.c'))
     result = subprocess.run(
-        ['c++', '-x', 'c', *flags, '-DDINGHY_HOST', '-DBR_MIDI_CLOCK_EXPERIMENT=1', str(source), '-x', 'none',
+        ['c++', '-x', 'c', *flags, '-DDINGHY_HOST', '-DBR_MIDI_CLOCK=1', str(source), '-x', 'none',
          str(planner), *map(str, objs), '-o', str(binary)], cwd=root, capture_output=True, text=True,
     )
     if result.returncode:
@@ -683,7 +683,7 @@ def main():
     smk = a.target == 'smk37'
     if a.seq2x8: FLAGS.append('-DBR_SEQ_2X8=' + a.seq2x8)
     if a.fm1_build is not None:
-        FLAGS.extend([f'-DFELUCCA_ID="FM-1_967{a.fm1_build}"', '-DAPP_VER="1.0b-device-test"'])
+        FLAGS.extend([f'-DFELUCCA_ID="FM-1_967{a.fm1_build}"', '-DAPP_VER="1.0"'])
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     work = ROOT / ('build/render-screens' + ('-smk37' if smk else '') + ('-' + a.work if a.work else '')); work.mkdir(parents=True, exist_ok=True)
     binary = work / 'dinghy'

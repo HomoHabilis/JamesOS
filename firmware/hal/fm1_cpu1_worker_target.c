@@ -30,7 +30,7 @@ volatile fm1_cpu1_worker_diag_t fm1_cpu1_worker_diag
 #define FM1_WORKER_TRACE_SET(field, value) ((void)0)
 #define FM1_WORKER_TRACE_INC(field) ((void)0)
 #endif
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 /* Written only on CPU0 with local IRQs excluded. Every fixed-task producer
  * runs on CPU0 and checks this word before publishing a request. */
 static volatile uint32_t worker_project_fence, worker_project_resume_authorized;
@@ -218,7 +218,7 @@ void fm1_cpu1_worker_init_early(void)
     fm1_cpu1_worker_mailbox.heartbeat = 0u;
     fm1_cpu1_worker_fault = 0u;
     fm1_cpu1_worker_uncontained_fault = 0u;
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     worker_project_fence = worker_project_resume_authorized = 0u;
 #endif
     FM1_WORKER_TRACE_SET(wait_timeout_count, 0u);
@@ -254,7 +254,7 @@ uint32_t fm1_cpu1_worker_contained(void)
            fm1_cpu1_worker_hw_reset_held();
 }
 
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 /* Never wait while IRQs are masked. Pending or running work is BUSY; caller
  * retries only after the normal audio/worker paths have retired it. */
 int fm1_cpu1_worker_project_fence_acquire(void)
@@ -328,7 +328,7 @@ uint32_t fm1_cpu1_worker_available(void)
 {
     FM1_CPU1_WORKER_BARRIER();
     return !fm1_cpu1_worker_fault &&
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
            !worker_project_fence &&
 #endif
            !fm1_cpu1_worker_mailbox.park_request &&
@@ -384,7 +384,7 @@ static uint32_t worker_submit_fixed(uint32_t task_id, void *context,
 {
     uint32_t seq;
     if (fm1_cpu1_worker_fault) return FM1_CPU1_WORKER_NOT_READY;
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
     if (worker_project_fence) return FM1_CPU1_WORKER_BUSY;
 #endif
     if (!sequence_out || fm1_cpu1_worker_mailbox.state != FM1_CPU1_WORKER_READY ||
@@ -460,8 +460,7 @@ uint32_t fm1_cpu1_worker_wait(uint32_t sequence, uint32_t timeout_ticks,
         }
 }
 
-/* Each phase is at most one 44.1 kHz/256-frame half on the selected 360 MHz
- * profile (about 2.09 million nominal core cycles). The independent, larger
+/* The independent, larger
  * iteration cap makes a stopped T4 fail closed; it is not a wall-clock. 0x500000
  * also avoids the target address audit's reserved immediate range if the
  * compiler emits this as a negative loop counter. */
@@ -557,7 +556,7 @@ uint32_t fm1_cpu1_worker_park(uint32_t timeout_ticks)
     }
 }
 
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 static uint32_t worker_resume_impl(uint32_t timeout_ticks)
 #else
 uint32_t fm1_cpu1_worker_resume(uint32_t timeout_ticks)
@@ -579,7 +578,7 @@ uint32_t fm1_cpu1_worker_resume(uint32_t timeout_ticks)
         }
 }
 
-#if defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT
+#if defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET
 uint32_t fm1_cpu1_worker_resume(uint32_t timeout_ticks)
 {
     /* A project transaction owns the park; nested legacy flash paths may

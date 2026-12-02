@@ -18,7 +18,7 @@ int main(void)
         assert(!strcmp(br_bank[0].name, "LADDER SEQ"));
         assert(!strcmp(br_bank[23].name, "FM ELECTRC"));
         assert(!strcmp(br_bank[12].name, "FRENCH FLT"));
-        assert(!strcmp(br_kit_bank[9].name, "90S KIT"));
+        assert(!strcmp(br_kit_bank[BR_KIT_BANK_90S].name, "90S KIT"));
         for (uint32_t pass = 0u; pass < 2u; ++pass) {
             for (uint32_t p = 0u; p < BR_SYNTH_PARTS; ++p) {
                 memset(&expected, 0, sizeof expected); memset(&got, 0, sizeof got);
@@ -28,7 +28,7 @@ int main(void)
             }
             br_kit_bank_take(&kit, &br_part[BR_DRUM_PART].sound);
             assert(kit.preset == BR_KIT_PLAITS && kit.timbre == 76u && kit.color == 82u &&
-                   kit.harmonics == 70u && kit.decay == 78u && kit.snap == 92u && kit.tune == 0);
+                   kit.harmonics == 84u && kit.decay == 64u && kit.snap == 92u && kit.tune == 0);
             if (!pass) {
                 br_part[0].sound.timbre = 1u;
                 br_part[BR_DRUM_PART].sound.timbre = 1u;
@@ -109,7 +109,11 @@ int main(void)
     br_ui.part=0; br_ui.page=BR_PAGE_SEQ; br_ui.screen[BR_PAGE_SEQ]=0;
     br_ui.step_bank=0; br_ui.previous_keys=0; fm1_in.notes=1u << 9;
     host_note_pressed=1u << 9; br_app_tick();
+#if BR_PRODUCT_SMK37
+    assert(br_step_press_pending() && br_ui.step_press_active);   /* SMK-37: an empty pad is placed on press */
+#else
     assert(br_step_press_pending() && !br_ui.step_press_active);
+#endif
     host_encoder[ENC_KNOB1]=1; br_app_tick();
     assert(br_ui.step_edit_active && br_step_active(0,5,0,0));
     assert(br_step_note_get(0,5,0)==69);
@@ -167,7 +171,11 @@ int main(void)
     fm1_in.notes=1u<<4; host_note_pressed=1u<<4; br_app_tick();
     fm1_in.buttons=1u<<BTN_PLAY; host_pressed=1u<<BTN_PLAY; br_app_tick();
     fm1_in.buttons=0; host_released=1u<<BTN_PLAY; fm1_in.notes=0; br_app_tick();
+#if BR_PRODUCT_SMK37
+    assert(br_playing && br_step_active(0,2,0,0));    /* SMK-37: the held empty pad was placed on press */
+#else
     assert(br_playing && !br_step_active(0,2,0,0));
+#endif
     br_buttons(1u<<BTN_PLAY); assert(!br_playing);
     br_part[0].step[0]=BR_NOTE_STEP(67,91)|BR_STEP_TIE;
     br_step_length_set(0,0,0,37); br_step_condition_set(0,0,0,23); br_step_micro_set(0,0,0,-3);

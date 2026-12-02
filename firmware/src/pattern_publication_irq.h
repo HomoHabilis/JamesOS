@@ -112,7 +112,7 @@ static inline int br_pattern_irq_retire(br_pattern_irq_publication *p, uint32_t 
     p->ack_seq=p->audio_seen;
     return 1;
 }
-#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ_PROTOTYPE) && FM1_PATTERN_AUDIO_IRQ_PROTOTYPE
+#if defined(BR_SPLIT_AUDIO) && defined(FM1_PATTERN_AUDIO_IRQ) && FM1_PATTERN_AUDIO_IRQ
 int br_pattern_irq_audio_bind(br_pattern_irq_publication *p);
 int br_pattern_irq_audio_reset(br_pattern_irq_publication *p);
 uint32_t br_pattern_irq_edits_blocked(void);

@@ -1,17 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Session format v18 (docs/SESSION-V18.md): the field table in
- * instrument_session_v17.h drives capture, restore and validation. Each table
- * row is bound to its runtime home below (br_v17_bind: base object, width,
- * offset); capture and restore walk the table and the bindings together, so
- * no intermediate struct is built. Older records (v16 and before, magic
- * 0x42524431) are rejected, never misread; tools/session_v16_to_v17 converts
- * them on a host. */
 #include <stddef.h>
 #define BR_V17_NAMES 0
 #define BR_V17_RUNTIME 1
 #include "instrument_session_v17.h"
+#include "smk37_play_save.h"
 
-/* A saved session: v17 or v18 wire bytes, both 3584 bytes. */
 typedef struct { uint8_t b[BR_V17_TOTAL_LEN]; } br_session_t;
 _Static_assert(sizeof(br_session_t) == 3584u, "v17 session length");
 _Static_assert(sizeof(br_session_t) <= 4084u, "session fits settings sector");
@@ -19,21 +12,30 @@ _Static_assert(sizeof(br_session_t) <= 4084u, "session fits settings sector");
 extern volatile uint8_t br_midi_channels[7];
 extern volatile uint8_t br_midi_clock_enabled;
 extern volatile uint8_t br_midi_clock_out;
-/* This fork's settings in KIT spare byte 6, which upstream JamesOS writes 0 and ignores:
- * bit 0 MIDI CLOCK = SEND, bit 1 USB AUDIO = FULL. */
-#define BR_FORK_SETTINGS_SPARE 6u
+/* This fork's FM-1 settings are in the KIT byte play_a, which upstream's FM-1 writes 0 and ignores (the
+ * SMK-37 keeps its play settings there). It is the byte the fork used as spare_kit[6] before v21, so
+ * older fork projects keep their settings. Bit 0 MIDI CLOCK = SEND, bit 1 USB AUDIO = FULL. */
+#define BR_FORK_SETTINGS (!BR_PRODUCT_SMK37)
 static void br_monitor_set(uint32_t on);
 static uint32_t br_restore_preset(uint32_t part, uint32_t preset);
 static uint32_t br_monitor_on(void);
+#if BR_PRODUCT_SMK37
+/* Defined in instrument_ui.c (included after this file): the play settings. */
+static void br_smk_play_settings_get(br_play_settings_t *s);
+static void br_smk_play_settings_set(const br_play_settings_t *s);
+#endif
 #if defined(__ELF__) && !defined(DINGHY_HOST) && !defined(DINGHY_WEB)
 static br_session_t br_pending_save __attribute__((section(".pool"), aligned(4)));
-static br_session_t br_undo __attribute__((section(".pool"), aligned(4)));
 static br_session_t br_loaded __attribute__((section(".pool"), aligned(4)));
 #else
-static br_session_t br_pending_save __attribute__((aligned(4))), br_undo __attribute__((aligned(4))),
+static br_session_t br_pending_save __attribute__((aligned(4))),
     br_loaded __attribute__((aligned(4)));
 #endif
-static uint8_t br_save_pending, br_undo_valid;
+static uint8_t br_save_pending;
+/* The chord block (docs/SESSION-CHORD-BLOCK.md): 192 little-endian u16, [part][step], the chord bits of
+ * each ON synth step. It stages a SAVE and receives the block at boot. */
+#define BR_CHORD_BLOCK_BYTES (BR_SYNTH_PARTS * BR_STEPS * 2u)
+static uint8_t br_pending_chords[BR_CHORD_BLOCK_BYTES] __attribute__((aligned(4)));
 /* br_legacy_migration_pending stays 0: no legacy record is ever adopted (kept
  * for the SAVE-protection status bits). br_invalid_session_pending: the settings
  * sector holds bytes that are not a v17 session; ordinary SAVE must not erase
@@ -49,7 +51,7 @@ static uint32_t br_session_save_blocked(void)
 /* Project scratch is independent of protected settings flash. */
 static uint32_t br_pattern_session_scratch_blocked(void)
 {
-#if defined(FM1_PATTERN_DEVICE_CANDIDATE) && FM1_PATTERN_DEVICE_CANDIDATE && defined(FM1_PATTERN_V16_ONLY) && FM1_PATTERN_V16_ONLY
+#if defined(FM1_PATTERN_DEVICE) && FM1_PATTERN_DEVICE && defined(FM1_PATTERN_V16_ONLY) && FM1_PATTERN_V16_ONLY
     return br_legacy_migration_pending != 0u;
 #else
     return br_session_save_blocked();
@@ -61,7 +63,8 @@ enum { BR_VB_NONE, BR_VB_PART, BR_VB_PEND, BR_VB_SEQDEF, BR_VB_RECQ, BR_VB_MASTE
        BR_VB_PUNCH, BR_VB_MIDI, BR_VB_BPM, BR_VB_SWING, BR_VB_UIPART, BR_VB_OCTAVE, BR_VB_ARPON,
        BR_VB_CLOCK, BR_VB_LEVELER, BR_VB_FADER_LINK, BR_VB_SPECIAL };
 enum { BR_VW_U8, BR_VW_S8, BR_VW_U16, BR_VW_WORD };        /* width of the runtime home */
-enum { BR_VS_POLY, BR_VS_MONITOR, BR_VS_REVERB_TYPE, BR_VS_PRESET, BR_VS_VOICE, BR_VS_LANE_MUTE };
+enum { BR_VS_POLY, BR_VS_MONITOR, BR_VS_REVERB_TYPE, BR_VS_PRESET, BR_VS_VOICE, BR_VS_LANE_MUTE, BR_VS_PLAY_A, BR_VS_PLAY_B,
+       BR_VS_CHORD_STYLE, BR_VS_CHORD_EXT, BR_VS_CHORD_SECRETS, BR_VS_GLOBAL_LFO_SYNC };
 typedef struct { uint8_t base, type; uint16_t off; } br_v17_bind_t; /* type: width | element stride << 2 */
 #define BR_VBIND(b, w, o, stride) { (uint8_t)(b), (uint8_t)((w) | (stride) << 2), (uint16_t)(o) }
 #define BR_VPART(m) BR_VBIND(BR_VB_PART, BR_VW_WORD, offsetof(br_part_t, m), 0)
@@ -133,16 +136,18 @@ static const br_v17_bind_t br_v17_binds[BR_V17_ROW_COUNT] = {
     /* KIT (lanes 0..3 of the kit track) */
     BR_VSPECIAL(BR_VS_VOICE), BR_VKIT(lane_level[0], sizeof(uint32_t)), BR_VSPECIAL(BR_VS_LANE_MUTE),
     BR_VKIT(sound.gate, 0), BR_VKIT(sound.drum_snap, 0),
-    BR_VPUNCH(loop_len), BR_VPUNCH(echo_time), BR_VPUNCH(filter_shape), BR_VPUNCH(trem_rate),
+    /* v22: the four old punch-mode bytes. br_punch_cfg's mode fields are no longer saved (the punch keys pick
+     * the mode live); they keep their compiled defaults and the old bytes are ignored on read. */
+    BR_VSPECIAL(BR_VS_CHORD_STYLE), BR_VSPECIAL(BR_VS_CHORD_EXT), BR_VSPECIAL(BR_VS_CHORD_SECRETS), BR_VSPECIAL(BR_VS_GLOBAL_LFO_SYNC),
     BR_VPUNCH(echo_fb), BR_VPUNCH(filter_amount), BR_VPUNCH(trem_depth),
     BR_VSEQDEF(1, note, BR_VW_U8), BR_VSEQDEF(1, length, BR_VW_U16), BR_VSEQDEF(1, velocity, BR_VW_U8),
     BR_VSEQDEF(1, condition, BR_VW_U8), BR_VNONE,
+    BR_VSPECIAL(BR_VS_PLAY_A), BR_VSPECIAL(BR_VS_PLAY_B),
 };
 _Static_assert(sizeof br_v17_binds / sizeof br_v17_binds[0] == BR_V17_ROW_COUNT, "one binding per table row");
 
 /* The TEMPO screen's POLY switch exists where instrument_ui.c's BR_POLY_UI is 1. */
-#if defined(BR_POLY_SCHEDULER_EXPERIMENT) && BR_POLY_SCHEDULER_EXPERIMENT && \
-    ((defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT) || \
+#if ((defined(FM1_DEVICE) && defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET) || \
      (defined(DINGHY_HOST) && defined(BR_SPLIT_AUDIO)))
 #define BR_POLY_OFF_HOME br_poly_user_off
 #else
@@ -179,6 +184,22 @@ static volatile uint8_t *br_v17_home(const br_v17_bind_t *b, uint32_t rep, uint3
     return p + rep * stride + b->off + k * (uint32_t)(b->type >> 2);
 }
 
+/* ---- Capture ---- */
+static uint32_t br_v17_clamps;    /* values clamped by the last capture or restore */
+
+static uint32_t br_v17_play_byte(uint32_t which)   /* 0 play_a, 1 play_b, 2 chord_style, 3 chord_ext_add, 4 chord_secrets */
+{
+    uint8_t a = 0u, b = 0u, c[3] = {0u, 0u, 0u};
+#if BR_PRODUCT_SMK37
+    br_play_settings_t s;
+    br_play_defaults(&s);
+    br_smk_play_settings_get(&s);
+    br_play_pack(&s, &a, &b, &br_v17_clamps);
+    br_play_chord_pack(&s, c, &br_v17_clamps);
+#endif
+    return which == 0u ? a : which == 1u ? b : c[which - 2u];
+}
+
 /* The runtime value of row `row`, element k, track rep. */
 static int32_t br_v17_get(uint32_t row, uint32_t rep, uint32_t k)
 {
@@ -193,6 +214,10 @@ static int32_t br_v17_get(uint32_t row, uint32_t rep, uint32_t k)
                 br_master.reverb_engine == BR_REVERB_SPACE || br_master.reverb_engine == BR_REVERB_ETHEREAL ? 2 : 0;
         case BR_VS_PRESET: return (int32_t)br_part[rep].sound.preset;
         case BR_VS_VOICE: return (int32_t)br_drum_lane_choice(br_part[BR_DRUM_PART].sound.drum_voice_mask, k);
+        case BR_VS_PLAY_A: case BR_VS_PLAY_B: return (int32_t)br_v17_play_byte(b->off == BR_VS_PLAY_B);
+        case BR_VS_CHORD_STYLE: case BR_VS_CHORD_EXT: case BR_VS_CHORD_SECRETS:
+            return (int32_t)br_v17_play_byte(2u + (b->off - BR_VS_CHORD_STYLE));
+        case BR_VS_GLOBAL_LFO_SYNC: return (int32_t)br_global_lfo_sync_div;
         default: return (int32_t)((br_kit_mute_mask >> k) & 1u);  /* BR_VS_LANE_MUTE */
         }
     }
@@ -226,6 +251,9 @@ static void br_v17_set(uint32_t row, uint32_t rep, uint32_t k, int32_t v)
             br_part[BR_DRUM_PART].sound.drum_voice_mask =
                 br_drum_set_lane_choice(br_part[BR_DRUM_PART].sound.drum_voice_mask, k, (uint32_t)v);
             break;
+        case BR_VS_PLAY_A: case BR_VS_PLAY_B: case BR_VS_CHORD_STYLE: case BR_VS_CHORD_EXT: case BR_VS_CHORD_SECRETS:
+            break;   /* applied together after the walk, see br_restore */
+        case BR_VS_GLOBAL_LFO_SYNC: br_global_lfo_sync_div = (uint8_t)v; break;
         default:
             br_kit_mute_mask = (br_kit_mute_mask & ~(1u << k)) | ((uint32_t)v << k);
             break;
@@ -241,14 +269,14 @@ static void br_v17_set(uint32_t row, uint32_t rep, uint32_t k, int32_t v)
 }
 
 /* Persisted records keep the complete 77-ID catalog across target builds.
- * Without Plaits DSP, map its melodic models to CSAW and its kit to BRAIDS KIT. */
+ * The drum track has one engine: a record that names a retired kit (Braids 48,
+ * 80S 49, 90S 50) loads with the Plaits kit and keeps its saved knob values. */
 static uint32_t br_restore_preset(uint32_t part, uint32_t preset)
 {
-    if (part == BR_DRUM_PART && (preset == BR_KIT_808 || preset == BR_KIT_909))
-        return BR_ENABLE_PLAITS ? BR_KIT_PLAITS : BR_KIT_BRAIDS;
+    if (part == BR_DRUM_PART && preset >= BR_KIT_RETIRED_BRAIDS && preset <= BR_KIT_909)
+        return BR_KIT_PLAITS;
 #if !BR_ENABLE_PLAITS
     if (preset >= BR_FIRST_PLAITS && preset < BR_FIRST_PLAITS + BR_PLAITS_MODEL_COUNT) return 0u;
-    if (preset == BR_KIT_PLAITS) return BR_KIT_BRAIDS;
 #endif
     return preset;
 }
@@ -257,7 +285,7 @@ static uint32_t br_restore_preset(uint32_t part, uint32_t preset)
 static int br_session_preset_role_valid(uint32_t part, uint32_t preset)
 {
     if (part < BR_SYNTH_PARTS) return br_is_plaits(preset);
-    return (preset >= BR_KIT_BRAIDS && preset <= BR_KIT_909) || preset == BR_KIT_PLAITS;
+    return (preset >= BR_KIT_RETIRED_BRAIDS && preset <= BR_KIT_909) || preset == BR_KIT_PLAITS;
 }
 
 /* ---- Structure ---- */
@@ -274,7 +302,7 @@ static int br_v17_scan(const uint8_t *in, uint32_t len, br_v17_found_t *f)
     memset(f, 0, sizeof *f);
     if (!in || len < BR_V17_HEADER_LEN) return BR_V17_ERR_SHORT;
     if ((br_v17_rd16(in) | br_v17_rd16(in + 2) << 16) != BR_V17_MAGIC) return BR_V17_ERR_MAGIC;
-    if (br_v17_rd16(in + 4) != BR_V17_VERSION && br_v17_rd16(in + 4) != BR_V19_VERSION && br_v17_rd16(in + 4) != BR_V18_VERSION && br_v17_rd16(in + 4) != BR_V17_LEGACY_VERSION) return BR_V17_ERR_VERSION;
+    if (br_v17_rd16(in + 4) != BR_V17_VERSION && br_v17_rd16(in + 4) != BR_V21_VERSION && br_v17_rd16(in + 4) != BR_V20_VERSION && br_v17_rd16(in + 4) != BR_V19_VERSION && br_v17_rd16(in + 4) != BR_V18_VERSION && br_v17_rd16(in + 4) != BR_V17_LEGACY_VERSION) return BR_V17_ERR_VERSION;
     header_len = in[6]; count = in[7]; total = br_v17_rd16(in + 8);
     if (header_len < BR_V17_HEADER_LEN) return BR_V17_ERR_HEADER;
     if (total > len || total < header_len) return BR_V17_ERR_TOTAL;
@@ -338,9 +366,6 @@ static int br_session_bytes_valid(const uint8_t *in, uint32_t len)
 static int br_session_valid(const br_session_t *s)
 { return s && br_session_bytes_valid(s->b, sizeof s->b); }
 
-/* ---- Capture ---- */
-static uint32_t br_v17_clamps;    /* values clamped by the last capture or restore */
-
 static void br_v17_put(uint8_t *at, uint32_t v, uint32_t n) { at[0] = (uint8_t)v; if (n == 2u) at[1] = (uint8_t)(v >> 8); }
 
 static uint8_t *br_v17_section_header(uint8_t *at, uint32_t id, uint32_t len)
@@ -399,8 +424,6 @@ static void br_v17_pattern_bytes_fix(uint8_t *p)
     }
 }
 
-/* Write the running state as a v17 record. Out-of-range runtime values are
- * clamped (and counted in br_v17_clamps); it always succeeds. */
 static int br_capture(br_session_t *s)
 {
     uint8_t *o;
@@ -444,8 +467,10 @@ static int br_capture(br_session_t *s)
         s->b[at] = (uint8_t)(amount > 100u ? 100u : amount);
         s->b[at + 1u] = (uint8_t)((mode > 2u ? 2u : mode) | ((amp ? 1u : 0u) << 2u) | ((gate > 31u ? 31u : gate) << 3u));
     }
-    s->b[br_v17_wire_at(BR_V17_ROW(K, spare_kit), 0u, BR_FORK_SETTINGS_SPARE)] =
+#if BR_FORK_SETTINGS
+    s->b[br_v17_wire_at(BR_V17_ROW(K, play_a), 0u, 0u)] =
         (uint8_t)((br_midi_clock_out && !br_midi_clock_enabled ? 1u : 0u) | (fm1_usb_audio_full ? 2u : 0u));
+#endif
     o = br_v17_section_header(o, BR_V17_SEC_PATTERN, BR_V17_PATTERN_BYTES);
     br_v17_capture_pattern(o);
     br_v17_pattern_bytes_fix(o);
@@ -525,11 +550,14 @@ static int br_restore_bytes(const uint8_t *in, uint32_t len)
                 for (k = 0u; k < br_v17_rows[i].count; ++k, ++slot, at += n) {
                     int32_t v = br_v17_rows[i].def;
                     if (br_v17_rows[i].range == BR_V17_R_SPARE) continue;
+                    if (i >= BR_V17_ROW(K, chord_style) && i <= BR_V17_ROW(K, chord_secrets)) continue;   /* v22, applied after the walk */
                     if (sec == 2u && rep == BR_V17_KIT_TRACK) {
                         uint32_t o;
                         for (o = 0u; o < BR_V17_KIT_DEFAULT_COUNT; ++o)
                             if (br_v17_kit_defaults[o].slot == slot) v = br_v17_kit_defaults[o].value;
                     }
+                    /* v22: before v22 this byte was a dead punch mode: the GLOBAL LFO runs free, nothing clamps */
+                    if (i == BR_V17_ROW(K, global_lfo_sync) && br_v17_rd16(in + 4) < BR_V17_VERSION) { br_v17_set(i, rep, k, 0); continue; }
                     if (at + n <= stride) {
                         const uint8_t *q = src + rep * stride + at;
                         v = (int32_t)(n == 2u ? br_v17_rd16(q) : q[0]);
@@ -555,7 +583,7 @@ static int br_restore_bytes(const uint8_t *in, uint32_t len)
             amount = f.p[BR_V17_SEC_KIT][at];
             mode = f.p[BR_V17_SEC_KIT][at + 1u] & 3u;
             amp = (f.p[BR_V17_SEC_KIT][at + 1u] >> 2u) & 1u;
-            if (br_v17_rd16(in + 4) >= BR_V17_VERSION) gate = f.p[BR_V17_SEC_KIT][at + 1u] >> 3u;
+            if (br_v17_rd16(in + 4) >= BR_V20_VERSION) gate = f.p[BR_V17_SEC_KIT][at + 1u] >> 3u;
             else if (f.p[BR_V17_SEC_KIT][at + 1u] & 0xf8u) ++br_v17_clamps;
             if (amount > 100u || mode > 2u) ++br_v17_clamps;
         }
@@ -564,12 +592,42 @@ static int br_restore_bytes(const uint8_t *in, uint32_t len)
         br_part[p].sound.amp_mode = amp;
         br_part[p].sound.lpg_gate = gate;
     }
+    {   /* v21: the play settings. Older records (and a record without a KIT section) take the defaults;
+         * stray non-zero bytes where they were spare count as clamps. FM-1: read, never applied. */
+        uint32_t size, at = br_v17_row_at(3u, BR_V17_ROW(K, play_a), &size);
+        uint8_t a = 0u, b = 0u;
+        br_play_settings_t ps;
+        if (f.p[BR_V17_SEC_KIT] && at + 1u < f.len[BR_V17_SEC_KIT]) {
+            a = f.p[BR_V17_SEC_KIT][at]; b = f.p[BR_V17_SEC_KIT][at + 1u];
+            if (br_v17_rd16(in + 4) < BR_V21_VERSION) {
+                if (a) ++br_v17_clamps;
+                if (b) ++br_v17_clamps;
+                a = b = 0u;
+            }
+        }
+        br_play_unpack(a, b, &ps, &br_v17_clamps);
+        {   /* v22: chord style, extension pads, secret chords. Before v22 these bytes were the dead punch modes
+             * (0..3 are legitimate there): ignored, the settings take their defaults, no clamp. */
+            uint32_t cat = br_v17_row_at(3u, BR_V17_ROW(K, chord_style), &size);
+            uint8_t c[3] = {0u, 0u, 0u};
+            if (br_v17_rd16(in + 4) >= BR_V17_VERSION && f.p[BR_V17_SEC_KIT] && cat + 2u < f.len[BR_V17_SEC_KIT])
+                memcpy(c, f.p[BR_V17_SEC_KIT] + cat, 3u);
+            br_play_chord_unpack(c, &ps, &br_v17_clamps);
+        }
+#if BR_PRODUCT_SMK37
+        br_smk_play_settings_set(&ps);
+#else
+        (void)ps;
+#endif
+    }
+#if BR_FORK_SETTINGS
     {
-        uint32_t size, at = br_v17_row_at(3u, BR_V17_ROW(K, spare_kit), &size) + BR_FORK_SETTINGS_SPARE;
+        uint32_t size, at = br_v17_row_at(3u, BR_V17_ROW(K, play_a), &size);
         uint32_t fork = f.p[BR_V17_SEC_KIT] && at < f.len[BR_V17_SEC_KIT] ? f.p[BR_V17_SEC_KIT][at] : 0u;
         br_midi_clock_out = (uint8_t)((fork & 1u) && !br_midi_clock_enabled);
         fm1_usb_audio_full = (uint8_t)((fork >> 1) & 1u);
     }
+#endif
     for (p = 0u; p < BR_PARTS; ++p) {
         for (i = 0u; i < 2u; ++i) {
             volatile br_route_config_t *patch = &br_part[p].mod.route[BR_ROUTES + i];
@@ -596,11 +654,13 @@ static int br_restore_bytes(const uint8_t *in, uint32_t len)
     }
     if (old_kit == BR_KIT_808 || old_kit == BR_KIT_909) {
 #if BR_ENABLE_PLAITS
-        br_kit_bank_apply(&br_kit_bank[old_kit == BR_KIT_808 ? 6u : 9u], &br_part[BR_DRUM_PART].sound);
+        br_kit_bank_apply(&br_kit_bank[old_kit == BR_KIT_808 ? BR_KIT_BANK_80S : BR_KIT_BANK_90S], &br_part[BR_DRUM_PART].sound);
         br_message(old_kit == BR_KIT_808 ? "80S KIT NOW SYNTH" : "90S KIT NOW SYNTH");
-#else
-        br_message("KIT NOW BRAIDS");
 #endif
+        br_ui.message_until += 2000u;
+    } else if (old_kit == BR_KIT_RETIRED_BRAIDS) {
+        /* The saved knob values stay; only the engine behind them changed. */
+        br_message("BRAIDS KIT NOW PLAITS");
         br_ui.message_until += 2000u;
     }
     /* Retired route source (old LFO 3) never reaches the engine. */
@@ -678,17 +738,39 @@ static uint32_t br_session_settings_header_nonempty(void)
 #endif
 }
 
+/* ORs the loaded chord block into the restored step words. Only ON steps take a chord, and a word that
+ * is not canonical afterwards loses its chord bits. Published like the step edits of br_restore_bytes. */
+static void br_chord_block_apply(void)
+{
+    uint32_t p, i, c, w;
+    for (p = 0u; p < BR_SYNTH_PARTS; ++p) {
+        for (i = 0u; i < BR_STEPS; ++i) {
+            const uint8_t *b = br_pending_chords + 2u * (p * BR_STEPS + i);
+            c = (uint32_t)(b[0] | b[1] << 8) & BR_STEP_CHORD_MASK;
+            w = br_part[p].step[i];
+            if (!c || !(w & BR_STEP_ON)) continue;
+            w |= c;
+            if (!br_chord_word_valid(w)) w &= ~BR_STEP_CHORD_MASK;
+            br_part[p].step[i] = w;
+        }
+    }
+    RING_PUBLISH();
+    for (p = 0u; p < BR_PARTS; ++p) br_part[p].revision++;
+    br_ui.redraw = 1;
+}
+
 static void br_load_session(void)
 {
+    uint32_t got = 0u;
     br_legacy_migration_pending = 0u;
     br_invalid_session_pending = 0u;
 #if !defined(FM1_PATTERN_V16_ONLY) || !FM1_PATTERN_V16_ONLY
     br_step_metadata_clear();
 #endif
     memset(&br_loaded, 0, sizeof br_loaded);
-    if (!settings_load(&br_loaded, sizeof br_loaded)) {
-        /* Only a v17 record is read; anything else is kept and protected. */
+    if (!settings_load_parts(&br_loaded, sizeof br_loaded, br_pending_chords, sizeof br_pending_chords, &got)) {
         if (!br_restore(&br_loaded)) br_invalid_session_pending = 1u;
+        else if (got == sizeof br_pending_chords) br_chord_block_apply();
         return;
     }
     if (br_session_settings_header_nonempty()) br_invalid_session_pending = 1u;
@@ -698,18 +780,24 @@ static void br_load_session(void)
     if (!br_session_save_blocked()) br_step_metadata_clear();
 #endif
 }
-static void br_remember(void) { br_undo_valid = (uint8_t)br_capture(&br_undo); }
 
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
 static int br_save_capture_copy(void)
 {
+    uint32_t p, i;
     /* br_loaded is no longer needed once migration is accepted. SAVE is
      * blocked while legacy bytes must be preserved, so it can stage a
      * validated capture without a 3.5 KiB automatic session object. */
     if (br_session_save_blocked() || !br_capture(&br_loaded)) return 0;
     br_pending_save = br_loaded;
+    for (p = 0u; p < BR_SYNTH_PARTS; ++p)
+        for (i = 0u; i < BR_STEPS; ++i) {
+            uint32_t w = br_part[p].step[i], c = w & BR_STEP_ON ? w & BR_STEP_CHORD_MASK : 0u;
+            br_pending_chords[2u * (p * BR_STEPS + i)] = (uint8_t)c;
+            br_pending_chords[2u * (p * BR_STEPS + i) + 1u] = (uint8_t)(c >> 8);
+        }
     return 1;
 }
 
@@ -721,13 +809,19 @@ static void br_save_poll(void)
         return;
     }
     if (br_save_pending && !br_playing && br_engine_quiet() && br_fx_quiet()) {
-        if (!settings_save(&br_pending_save, sizeof br_pending_save)) br_message("SESSION SAVED");
+        uint32_t i, any = 0u;
+        int rc;
+        for (i = 0u; i < sizeof br_pending_chords; ++i) any |= br_pending_chords[i];
+        /* A chord-free SAVE keeps the plain record, which older firmware reads. */
+        rc = any ? settings_save_parts(&br_pending_save, sizeof br_pending_save, br_pending_chords, sizeof br_pending_chords)
+                 : settings_save(&br_pending_save, sizeof br_pending_save);
+        if (!rc) br_message("SESSION SAVED");
         else br_message("SAVE FAILED");
         br_save_pending = 0;
     }
 }
 
-#if defined(BR_PATTERN_SESSION_LOAN_EXPERIMENT) && BR_PATTERN_SESSION_LOAN_EXPERIMENT
+#if defined(BR_PATTERN_SESSION_LOAN) && BR_PATTERN_SESSION_LOAN
 static unsigned br_pattern_loan_mask;
 static int br_pattern_exact_loan(const void *p,size_t n,unsigned bit,const br_session_t *owner)
 { return (br_pattern_loan_mask&bit) && p==owner && n==sizeof *owner; }
@@ -735,16 +829,14 @@ static int br_pattern_exact_loan(const void *p,size_t n,unsigned bit,const br_se
 static int br_pattern_exact_loan(const void *p,size_t n,unsigned bit,const br_session_t *owner)
 { (void)p;(void)n;(void)bit;(void)owner;return 0; }
 #endif
-#if defined(BR_PATTERN_BANK_EXPERIMENT) && BR_PATTERN_BANK_EXPERIMENT && (!defined(FM1_DEVICE) || (defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT))
-/* Host-only bridge to the actual legacy-session capture/validation path.
+#if defined(BR_PATTERN_BANK) && BR_PATTERN_BANK && (!defined(FM1_DEVICE) || (defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET))
+/* bridge to the actual legacy-session capture/validation path.
  * The caller must quiesce audio and foreground edits for the transaction. */
 static br_session_t *br_pattern_session_scratch;
 static int br_pattern_session_overlap(const void *a,size_t an,const void *b,size_t bn)
 { uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;return an&&bn&&(x<=y?y-x<an:x-y<bn); }
-/* Binding is host-only. Do not borrow the async save, loaded or undo
- * buffers: they may have independent lifetimes despite stopped transport. */
 int br_pattern_session_bind(void *scratch,size_t n)
-{ br_pattern_session_scratch=0;if(!scratch||n<sizeof(br_session_t)||((uintptr_t)scratch%_Alignof(br_session_t))||(br_pattern_session_overlap(scratch,n,&br_pending_save,sizeof br_pending_save)&&!br_pattern_exact_loan(scratch,n,2u,&br_pending_save))||(br_pattern_session_overlap(scratch,n,&br_loaded,sizeof br_loaded)&&!br_pattern_exact_loan(scratch,n,1u,&br_loaded))||(br_pattern_session_overlap(scratch,n,&br_undo,sizeof br_undo)&&!br_pattern_exact_loan(scratch,n,4u,&br_undo)))return 0;br_pattern_session_scratch=scratch;return 1; }
+{ br_pattern_session_scratch=0;if(!scratch||n<sizeof(br_session_t)||((uintptr_t)scratch%_Alignof(br_session_t))||(br_pattern_session_overlap(scratch,n,&br_pending_save,sizeof br_pending_save)&&!br_pattern_exact_loan(scratch,n,2u,&br_pending_save))||(br_pattern_session_overlap(scratch,n,&br_loaded,sizeof br_loaded)&&!br_pattern_exact_loan(scratch,n,1u,&br_loaded)))return 0;br_pattern_session_scratch=scratch;return 1; }
 #include "pattern_snapshot.h"
 /* A TRACKS field of track t from a scanned record (its default when absent). */
 static uint32_t br_pattern_track_field(const br_v17_found_t *f,uint32_t t,uint32_t row)
@@ -779,16 +871,16 @@ int br_pattern_session_validate(const uint8_t *in,size_t n,void *context)
 int br_pattern_session_restore(const uint8_t *in,size_t n)
 { if(!br_pattern_session_scratch||!in||n!=sizeof(br_session_t)||br_pattern_session_overlap(in,n,br_pattern_session_scratch,sizeof(br_session_t)))return 0;memcpy(br_pattern_session_scratch,in,sizeof(br_session_t));return br_restore(br_pattern_session_scratch); }
 #endif
-#if defined(BR_PATTERN_SESSION_LOAN_EXPERIMENT) && BR_PATTERN_SESSION_LOAN_EXPERIMENT
+#if defined(BR_PATTERN_SESSION_LOAN) && BR_PATTERN_SESSION_LOAN
 #include "pattern_session_loan.h"
-int br_pattern_session_loan_acquire(unsigned mask,int (*exclusive)(void *),void *context,void **loaded,void **pending,void **undo,size_t *bytes)
+int br_pattern_session_loan_acquire(unsigned mask,int (*exclusive)(void *),void *context,void **loaded,void **pending,size_t *bytes)
 {
- if(!mask||(mask&~7u)||!exclusive||!exclusive(context)||!loaded||!pending||!undo||!bytes||br_pattern_loan_mask||br_save_pending||br_pattern_session_scratch_blocked()||((mask&FM1_SESSION_LOAN_UNDO)&&br_undo_valid))return 0;
- br_pattern_loan_mask=mask;*loaded=(mask&FM1_SESSION_LOAN_LOADED)?&br_loaded:0;*pending=(mask&FM1_SESSION_LOAN_PENDING)?&br_pending_save:0;*undo=(mask&FM1_SESSION_LOAN_UNDO)?&br_undo:0;*bytes=sizeof(br_session_t);return 1;
+ if(!mask||(mask&~3u)||!exclusive||!exclusive(context)||!loaded||!pending||!bytes||br_pattern_loan_mask||br_save_pending||br_pattern_session_scratch_blocked())return 0;
+ br_pattern_loan_mask=mask;*loaded=(mask&FM1_SESSION_LOAN_LOADED)?&br_loaded:0;*pending=(mask&FM1_SESSION_LOAN_PENDING)?&br_pending_save:0;*bytes=sizeof(br_session_t);return 1;
 }
 void br_pattern_session_loan_release(void){
-#if defined(BR_PATTERN_BANK_EXPERIMENT) && BR_PATTERN_BANK_EXPERIMENT && (!defined(FM1_DEVICE) || (defined(FM1_PATTERN_TARGET_EXPERIMENT) && FM1_PATTERN_TARGET_EXPERIMENT))
- if(br_pattern_session_scratch&&((br_pattern_loan_mask&1u&&br_pattern_session_scratch==&br_loaded)||(br_pattern_loan_mask&2u&&br_pattern_session_scratch==&br_pending_save)||(br_pattern_loan_mask&4u&&br_pattern_session_scratch==&br_undo)))br_pattern_session_scratch=0;
+#if defined(BR_PATTERN_BANK) && BR_PATTERN_BANK && (!defined(FM1_DEVICE) || (defined(FM1_PATTERN_TARGET) && FM1_PATTERN_TARGET))
+ if(br_pattern_session_scratch&&((br_pattern_loan_mask&1u&&br_pattern_session_scratch==&br_loaded)||(br_pattern_loan_mask&2u&&br_pattern_session_scratch==&br_pending_save)))br_pattern_session_scratch=0;
 #endif
  br_pattern_loan_mask=0;
 }

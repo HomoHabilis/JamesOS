@@ -307,6 +307,77 @@ def test_single_device_paths():
     assert code == 3 and "no MIDI port matching 'nothing'" in err
 
 
+def test_vendor_loader_names():
+    """a package carried by M-VAVE's loader: the loader's name follows the unit it is started from"""
+    V = fm.SMK_VENDOR_LOADER
+    real_load = fm.load_package
+    # SMK-37 from a 1.0b identity and from original firmware: "ota-" + the source identity
+    for src in ('SMK-37 Pro_9653124', 'SMK-37 Pro_016'):
+        d = Device(src, 'ota-' + src, 'FM-1 JamesOS', loader_port='JamesOS-K OTA')
+        code, out, err = install(Backend(d), SMK, V)
+        assert code == 0 and d.upgrades == ['app', 'loader'] and d.app == SMK, (src, err)
+        # the loader that appears must carry exactly that name: another one is never written
+        d = Device(src, 'ota-SMK-37 Pro_9650001', 'FM-1 JamesOS', loader_port='JamesOS-K OTA')
+        code, out, err = install(Backend(d), SMK, V)
+        assert code == 5 and d.upgrades == ['app'] and d.written is None, src
+    # resumed install: the unit is in the loader of an SMK-37 firmware
+    d = Device('SMK-37 Pro_016', 'ota-SMK-37 Pro_016', 'FM-1 JamesOS', loader_port='JamesOS-K OTA', mode='loader')
+    code, out, err = install(Backend(d), SMK, V)
+    assert code == 0 and d.upgrades == ['loader'] and d.app == SMK and 'update mode' in out
+    # a loader of another model's family or with a wrong name is refused before anything is written
+    for bad in ('ota-FM-1_015', 'ota-XYZ_1', 'ota-SMK-37 Pro_ab'):
+        d = Device('SMK-37 Pro_016', bad, 'FM-1 JamesOS', loader_port='JamesOS-K OTA', mode='loader')
+        code, out, err = install(Backend(d), SMK, V)
+        assert code in (3, 6) and not d.upgrades and d.written is None, bad
+    # FM-1: M-VAVE V16 starts the loader as ota-FM-1_016, any other source as ota-FM-1_015
+    d = Device('FM-1_016', 'ota-FM-1_016', 'FM-1')
+    code, out, err = install(Backend(d), FM1, 'ota-FM-1_015')
+    assert code == 0 and d.upgrades == ['app', 'loader'] and d.app == FM1, err
+    d = Device('FM-1_016', 'ota-FM-1_015', 'FM-1')
+    code, out, err = install(Backend(d), FM1, 'ota-FM-1_015')
+    assert code == 5 and d.written is None
+    d = Device('FM-1_9673124', 'ota-FM-1_016', 'FM-1')
+    code, out, err = install(Backend(d), FM1, 'ota-FM-1_015')
+    assert code == 5 and d.written is None
+    d = Device('FM-1_9673124', 'ota-FM-1_015', 'FM-1')
+    code, out, err = install(Backend(d), FM1, 'ota-FM-1_015')
+    assert code == 0 and d.app == FM1
+    d = Device('FM-1_016', 'ota-FM-1_016', 'FM-1', mode='loader')      # resumed from V16
+    code, out, err = install(Backend(d), FM1, 'ota-FM-1_015')
+    assert code == 0 and d.upgrades == ['loader']
+    # the FM-1 package that erases the project store (the validator names its loader ota-FM-1_016): V16 only,
+    # and any other unit is refused before its update mode is even started
+    d = Device('FM-1_016', 'ota-FM-1_016', 'FM-1')
+    code, out, err = install(Backend(d), FM1, 'ota-FM-1_016')
+    assert code == 0 and d.upgrades == ['app', 'loader'] and d.app == FM1, err
+    for src in ('FM-1_9673124', 'FM-1_015', 'FM-1_9673529'):
+        d = Device(src, 'ota-FM-1_015', 'FM-1')
+        code, out, err = install(Backend(d), FM1, 'ota-FM-1_016')
+        assert code != 0 and not d.upgrades and d.written is None and 'erases the saved projects' in err, (src, code, err)
+    d = Device('FM-1_9673124', 'ota-FM-1_015', 'FM-1', mode='loader')      # a resumed 1.0b update never takes it
+    code, out, err = install(Backend(d), FM1, 'ota-FM-1_016')
+    assert code != 0 and not d.upgrades and d.written is None
+    # the validator's SMK-37 label is accepted for an SMK-37 package only
+    real_validate, real_damage = fm.validate_package.validate, fm.package_damage
+    import tempfile
+    try:
+        fm.package_damage = lambda image: None
+        fm.validate_package.validate = lambda raw, expected_identity=None: {'loader_identity': V}
+        for identity, ok in ((SMK, True), (FM1, False)):
+            raw = bytearray(fm.BLOCKS * fm.BLK + 64)
+            for i in range(fm.BLOCKS):
+                raw[i * fm.BLK + fm.KEEP] = (ord(identity[i]) + i + 1) & 0xFF if i < len(identity) else 0x7D
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'p.fwsc'
+                path.write_bytes(bytes(raw))
+                try:
+                    r = real_load(path); assert ok and r[1] == V, (identity, r)
+                except fm.InstallError as e:
+                    assert not ok and e.code == 'badpkg'
+    finally:
+        fm.validate_package.validate, fm.package_damage, fm.load_package = real_validate, real_damage, real_load
+
+
 def test_package_model_checks():
     real_validate, real_damage, real_load = fm.validate_package.validate, fm.package_damage, fm.load_package
     import tempfile

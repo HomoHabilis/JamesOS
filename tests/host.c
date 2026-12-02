@@ -32,7 +32,7 @@ static int32_t host_battery_raw = 600; /* deterministic full-battery preview */
 static int32_t fm1_battery_level(void) { return fm1_battery_bars_from_adc(host_battery_raw); }
 static struct { uint32_t notes, buttons; } fm1_in;
 static uint32_t host_pressed, host_released, host_note_pressed;
-static int32_t host_encoder[7];
+static int32_t host_encoder[12];   /* logical ENC_* ids (platform.c); 8..11: the SMK-37 home knobs */
 static uint32_t fm1_input_edges(uint32_t *released)
 {
     uint32_t b = host_pressed;
@@ -51,10 +51,16 @@ static uint32_t fm1_input_note_snapshot(uint32_t *held)
 }
 static int32_t fm1_enc_take(uint32_t e)
 {
-    int32_t n = e < 7u ? host_encoder[e] : 0;
-    if (e < 7u) host_encoder[e] = 0;
+    int32_t n = e < 12u ? host_encoder[e] : 0;
+    if (e < 12u) host_encoder[e] = 0;
     return n;
 }
+#if BR_PRODUCT_SMK37
+/* the SMK-37's virtual master pot (hal/smk37/smk37_input.h): 0..1023, full at start */
+static int32_t smk_master = 1023;
+static inline int32_t smk_master_level_get(void) { return smk_master; }
+static inline void smk_master_level_set(int32_t level) { smk_master = level < 0 ? 0 : level > 1023 ? 1023 : level; }
+#endif
 static uint8_t host_led_state[FM1_LED_COUNT];
 static uint8_t host_led_level_state[FM1_LED_COUNT];
 #ifdef LED_WRITE_TEST_COUNTERS
@@ -140,7 +146,7 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
 #define HOST_SETTINGS_PAYLOAD_CAPACITY (4096u - 3u * sizeof(uint32_t))
 static uint8_t host_store[HOST_SETTINGS_PAYLOAD_CAPACITY + 4u];
 static uint32_t host_store_len;
-static int settings_load(void *p, uint32_t n)
+static __attribute__((unused)) int settings_load(void *p, uint32_t n)
 {
     if (host_store[0] != 1 || n > HOST_SETTINGS_PAYLOAD_CAPACITY || n != host_store_len) return -1;
     memcpy(p, host_store + 4, n);
@@ -153,6 +159,25 @@ static int settings_save(const void *p, uint32_t n)
     host_store_len = n;
     memcpy(host_store + 4, p, n);
     printf("%6u ms  settings saved (%u B)\n", fm1_ms, n);
+    return 0;
+}
+static int settings_save_parts(const void *a, uint32_t an, const void *b, uint32_t bn)
+{
+    if (an > HOST_SETTINGS_PAYLOAD_CAPACITY || bn > HOST_SETTINGS_PAYLOAD_CAPACITY - an) return -1;
+    host_store[0] = 1;
+    host_store_len = an + bn;
+    memcpy(host_store + 4, a, an);
+    memcpy(host_store + 4 + an, b, bn);
+    printf("%6u ms  settings saved (%u B)\n", fm1_ms, an + bn);
+    return 0;
+}
+static int settings_load_parts(void *a, uint32_t an, void *b, uint32_t bn, uint32_t *b_got)
+{
+    if (host_store[0] != 1 || an > HOST_SETTINGS_PAYLOAD_CAPACITY || bn > HOST_SETTINGS_PAYLOAD_CAPACITY - an ||
+        (host_store_len != an && host_store_len != an + bn)) return -1;
+    memcpy(a, host_store + 4, an);
+    if (host_store_len > an) memcpy(b, host_store + 4 + an, bn);
+    if (b_got) *b_got = host_store_len > an ? bn : 0u;
     return 0;
 }
 

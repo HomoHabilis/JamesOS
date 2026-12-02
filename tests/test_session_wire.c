@@ -32,7 +32,8 @@ static void index_fields(void)
             uint32_t slot = 0u;
             for (i = d->first_row; i < (uint32_t)d->first_row + d->rows; ++i)
                 for (k = 0u; k < br_v17_rows[i].count; ++k, ++slot)
-                    if (br_v17_rows[i].range != BR_V17_R_SPARE)
+                    if (br_v17_rows[i].range != BR_V17_R_SPARE && i != BR_V17_ROW(K, play_a) && i != BR_V17_ROW(K, play_b) &&
+                        (i < BR_V17_ROW(K, chord_style) || i > BR_V17_ROW(K, chord_secrets)))   /* v21 play bytes: play_checks */
                         fields[nfields++] = (field_t){(uint16_t)i, (uint16_t)rep, (uint16_t)k, (uint16_t)slot};
         }
     }
@@ -71,7 +72,7 @@ static int32_t random_value(const field_t *f)
 {
     const br_v17_range_t *r = range_of(f);
     if (is_preset(f)) return f->rep < BR_SYNTH_PARTS ? rnd_in(BR_FIRST_PLAITS, BR_FIRST_PLAITS + 23) :
-        (int32_t)((const uint8_t[]){BR_KIT_BRAIDS, BR_KIT_PLAITS})[rnd() & 1u];
+        (int32_t)((void)rnd(), BR_KIT_PLAITS);
     if (f->row == BR_V17_GLOBAL_ROW_COUNT + BR_V17_MASTER_ROW_COUNT + BR_V17_TROW_route_source) {
         int32_t v = rnd_in(r->min, r->max);
         return v == BR_SOURCE_LFO3 ? BR_SOURCE_OFF : v;   /* retired; restore maps it to OFF */
@@ -230,6 +231,147 @@ static void every_setting(void)
             printf("    direct: %s\n", name_of(&fields[i]));
 }
 
+/* ---- v21: the SMK-37 play settings (KIT play_a / play_b) ---- */
+static void play_checks(void)
+{
+    static br_session_t r, o;
+    uint32_t at_a = br_v17_wire_at(BR_V17_ROW(K, play_a), 0u, 0u), at_b = br_v17_wire_at(BR_V17_ROW(K, play_b), 0u, 0u), p, n = 0u;
+    CHECK(at_b == at_a + 1u && at_b == BR_V17_TOTAL_LEN - BR_V17_PATTERN_BYTES - BR_V17_SECTION_HEADER_LEN - 1u);
+    CHECK(br_v17_wire_at(BR_V17_ROW(K, spare_kit), 0u, 0u) + 6u == at_a);   /* v19/v20 bytes 0..5 stay put */
+    br_app_init();
+#if BR_PRODUCT_SMK37
+    for (uint32_t w = 0u; w < SMK_WHEEL_TARGETS; ++w) for (uint32_t m = 0u; m < 2u; ++m) {
+        br_play_settings_t ps; uint8_t a, b;
+        br_app_init();
+        br_smk_wheel_target = (uint8_t)w; br_smk_pad_mode = m ? SMK_PADS_DRUMS : SMK_PADS_PUNCH;
+        CHECK(br_capture(&r) && br_v17_clamps == 0u && r.b[4] == BR_V17_VERSION);
+        br_play_defaults(&ps); ps.wheel_target = (uint8_t)w; ps.pad_drums = (uint8_t)m;
+        br_play_pack(&ps, &a, &b, NULL);
+        CHECK(r.b[at_a] == a && r.b[at_b] == b);
+        br_smk_wheel_target = (uint8_t)((w + 3u) % SMK_WHEEL_TARGETS); br_smk_pad_mode = m ? SMK_PADS_PUNCH : SMK_PADS_DRUMS;
+        CHECK(br_restore(&r) && br_v17_clamps == 0u);
+        CHECK(br_smk_wheel_target == w && br_smk_pad_mode == (m ? SMK_PADS_DRUMS : SMK_PADS_PUNCH));
+        CHECK(br_capture(&o) && !memcmp(&r, &o, sizeof r));
+        ++n;
+    }
+    for (p = 19u; p <= 20u; ++p) {   /* older records: defaults, the stray bytes count, the voice bytes still decode */
+        br_app_init();
+        br_smk_wheel_target = 5u; br_smk_pad_mode = SMK_PADS_DRUMS;
+        for (uint32_t t = 0u; t < BR_SYNTH_PARTS; ++t) {
+            br_part[t].sound.portamento = 20u + t; br_part[t].sound.glide_mode = t; br_part[t].sound.amp_mode = t & 1u;
+            br_part[t].sound.lpg_gate = p == 20u ? 3u * (t + 1u) : 0u;
+        }
+        CHECK(br_capture(&r));
+        r.b[4] = (uint8_t)p; r.b[at_a] = 0x55u; r.b[at_b] = 0xaau;
+        for (uint32_t t = 0u; t < BR_SYNTH_PARTS; ++t) br_part[t].sound.portamento = br_part[t].sound.glide_mode = br_part[t].sound.lpg_gate = 0u;
+        br_smk_wheel_target = 3u; br_smk_pad_mode = SMK_PADS_DRUMS;
+        CHECK(br_restore(&r));
+        CHECK(br_smk_wheel_target == 0u && br_smk_pad_mode == SMK_PADS_PUNCH && br_v17_clamps == 2u);
+        for (uint32_t t = 0u; t < BR_SYNTH_PARTS; ++t)
+            CHECK(br_part[t].sound.portamento == 20u + t && br_part[t].sound.glide_mode == t && br_part[t].sound.amp_mode == (t & 1u) &&
+                  br_part[t].sound.lpg_gate == (p == 20u ? 3u * (t + 1u) : 0u));
+        r.b[at_a] = r.b[at_b] = 0u;   /* zero bytes: defaults and no clamps */
+        br_smk_wheel_target = 3u;
+        CHECK(br_restore(&r) && br_smk_wheel_target == 0u && br_v17_clamps == 0u);
+    }
+    {   /* v21 with an invalid tonic (15): that part defaults, the rest applies, one clamp */
+        br_app_init();
+        CHECK(br_capture(&r));
+        r.b[at_a] = (uint8_t)(6u | 8u | 0x80u); r.b[at_b] = (uint8_t)(7u << 5u);
+        br_smk_wheel_target = 1u; br_smk_pad_mode = SMK_PADS_PUNCH;
+        CHECK(br_restore(&r) && br_v17_clamps == 1u && br_smk_wheel_target == 6u && br_smk_pad_mode == SMK_PADS_DRUMS);
+    }
+#else
+    /* FM-1: the bytes are written as zero and ignored on read */
+    CHECK(br_capture(&r) && r.b[at_a] == 0u && r.b[at_b] == 0u && br_v17_clamps == 0u);
+    r.b[at_a] = 0x35u; r.b[at_b] = 0x41u;
+    CHECK(br_restore(&r));
+    CHECK(br_capture(&o) && o.b[at_a] == 0u && o.b[at_b] == 0u);
+    r.b[4] = BR_V20_VERSION; r.b[at_a] = r.b[at_b] = 0u;
+    CHECK(br_restore(&r) && br_v17_clamps == 0u);
+    (void)p; (void)o;
+#endif
+    br_app_init();
+    printf("play settings (v21): %u wheel/pad captures round trip on this product; v19/v20 default them\n", n);
+}
+
+/* ---- v22: chord style, extension pads, secret chords (KIT chord_style / chord_ext_add / chord_secrets) ---- */
+static void chord_checks(void)
+{
+    static br_session_t r, o;
+    uint32_t at = br_v17_wire_at(BR_V17_ROW(K, chord_style), 0u, 0u), n = 0u;
+    CHECK(br_v17_wire_at(BR_V17_ROW(K, chord_ext_add), 0u, 0u) == at + 1u && br_v17_wire_at(BR_V17_ROW(K, chord_secrets), 0u, 0u) == at + 2u &&
+          br_v17_wire_at(BR_V17_ROW(K, global_lfo_sync), 0u, 0u) == at + 3u);
+    br_app_init();
+#if BR_PRODUCT_SMK37
+    for (uint32_t st = 0u; st < 3u; ++st) for (uint32_t ex = 0u; ex < 2u; ++ex) for (uint32_t se = 0u; se < 3u; ++se) {
+        br_app_init();
+        br_smk_chord_on = (uint8_t)(n & 1u); br_smk_chord_key.enabled = 1u; br_smk_chord_key.tonic = (uint8_t)(n % 12u);
+        br_smk_chord_key.scale = (uint8_t)((n >> 1) & 1u); br_smk_chord_voicing = (int8_t)((int32_t)(n % 25u) - 12);
+        br_smk_wheel_target = (uint8_t)(n % 8u);
+        br_smk_chord_style = (uint8_t)st; br_smk_chord_ext_add = (uint8_t)ex; br_smk_chord_secrets = (uint8_t)se;
+        CHECK(br_capture(&r) && br_v17_clamps == 0u && r.b[4] == BR_V17_VERSION);
+        CHECK(r.b[at] == st && r.b[at + 1u] == ex && r.b[at + 2u] == se && r.b[at + 3u] == 0u);
+        br_smk_chord_style = (uint8_t)((st + 1u) % 3u); br_smk_chord_ext_add = (uint8_t)!ex; br_smk_chord_secrets = (uint8_t)((se + 1u) % 3u);
+        br_smk_chord_on = (uint8_t)!(n & 1u); br_smk_chord_voicing = 3; br_smk_wheel_target = 7u;
+        CHECK(br_restore(&r) && br_v17_clamps == 0u);
+        CHECK(br_smk_chord_style == st && br_smk_chord_ext_add == ex && br_smk_chord_secrets == se);
+        CHECK(br_smk_chord_on == (n & 1u) && br_smk_chord_key.tonic == n % 12u && br_smk_chord_voicing == (int32_t)(n % 25u) - 12 && br_smk_wheel_target == n % 8u);
+        CHECK(br_smk_chord.secrets == (se == 2u || (se == 1u && st == SMK_STYLE_SIMPLE)));
+        CHECK(br_capture(&o) && !memcmp(&r, &o, sizeof r));
+        ++n;
+    }
+    for (uint32_t v = 20u; v <= 21u; ++v) for (uint32_t m = 0u; m < 4u; ++m) {   /* old punch modes in those bytes */
+        br_app_init();
+        br_smk_chord_style = 2u; br_smk_chord_ext_add = 1u; br_smk_chord_secrets = 2u;
+        CHECK(br_capture(&r));
+        r.b[4] = (uint8_t)v;
+        r.b[at] = (uint8_t)m; r.b[at + 1u] = (uint8_t)((m + 1u) & 3u); r.b[at + 2u] = (uint8_t)((m + 2u) & 3u); r.b[at + 3u] = (uint8_t)((m + 3u) & 3u);
+        if (v == 20u) { r.b[br_v17_wire_at(BR_V17_ROW(K, play_a), 0u, 0u)] = r.b[br_v17_wire_at(BR_V17_ROW(K, play_b), 0u, 0u)] = 0u; }
+        CHECK(br_restore(&r) && br_v17_clamps == 0u);
+        CHECK(br_smk_chord_style == 0u && br_smk_chord_ext_add == 0u && br_smk_chord_secrets == 0u && br_smk_chord.secrets == 0u);
+    }
+    {   /* a v21 record's play settings (and the octave) still load on v22: wheel OSC MIX, Key Mode on, voicing +1 */
+        br_app_init();
+        br_smk_wheel_target = 5u; br_smk_chord_key.enabled = 1u; br_smk_chord_voicing = 1; br_ui.octave = -2;
+        CHECK(br_capture(&r));
+        r.b[4] = 21u;
+        br_app_init(); br_ui.octave = 0;
+        CHECK(br_restore(&r) && br_v17_clamps == 0u);
+        CHECK(br_smk_wheel_target == 5u && br_smk_chord_key.enabled == 1u && br_smk_chord_voicing == 1 && br_ui.octave == -2);
+        br_app_init(); br_ui.octave = 0;
+    }
+    {   /* the punch modes in br_punch_cfg are not touched by a load */
+        static const br_punch_cfg_t d = BR_PUNCH_CFG_DEFAULTS;
+        br_app_init();
+        CHECK(br_capture(&r));
+        br_punch_cfg.loop_len = 1u; br_punch_cfg.echo_time = 3u; br_punch_cfg.filter_shape = 2u; br_punch_cfg.trem_rate = 0u;
+        CHECK(br_capture(&o) && !memcmp(&r, &o, sizeof r));   /* and they are not saved */
+        CHECK(br_restore(&r) && br_punch_cfg.loop_len == 1u);
+        { br_punch_cfg_t keep = d; br_punch_cfg = keep; }
+    }
+    for (uint32_t k = 0u; k < 3u; ++k) {   /* v22 with an out-of-range byte: that field defaults, one clamp */
+        br_app_init();
+        br_smk_chord_style = 1u; br_smk_chord_ext_add = 1u; br_smk_chord_secrets = 1u;
+        CHECK(br_capture(&r));
+        r.b[at + k] = k == 1u ? 2u : 3u;
+        CHECK(br_restore(&r) && br_v17_clamps == 1u);
+        CHECK(br_smk_chord_style == (k == 0u ? 0u : 1u) && br_smk_chord_ext_add == (k == 1u ? 0u : 1u) && br_smk_chord_secrets == (k == 2u ? 0u : 1u));
+    }
+#else
+    /* FM-1: the bytes are written as zero and ignored on read */
+    CHECK(br_capture(&r) && r.b[at] == 0u && r.b[at + 1u] == 0u && r.b[at + 2u] == 0u && r.b[at + 3u] == 0u && br_v17_clamps == 0u);
+    r.b[at] = 2u; r.b[at + 1u] = 1u; r.b[at + 2u] = 2u;
+    CHECK(br_restore(&r) && br_v17_clamps == 0u);
+    CHECK(br_capture(&o) && o.b[at] == 0u && o.b[at + 1u] == 0u && o.b[at + 2u] == 0u);
+    r.b[at] = 3u;   /* an invalid byte is read and counted too; there is nothing to apply */
+    CHECK(br_restore(&r));
+    (void)n;
+#endif
+    br_app_init();
+    printf("chord settings (v22): %u style/extension/secrets captures round trip on this product; older records default them\n", n);
+}
+
 /* ---- random states ---- */
 static void fuzz(uint32_t rounds)
 {
@@ -318,6 +460,36 @@ static void fixture(const char *path)
     }
 }
 
+/* ---- v22: the GLOBAL LFO's tempo sync (KIT global_lfo_sync, the byte after the chord settings) ---- */
+static void global_lfo_sync_checks(void)
+{
+    static br_session_t r, o;
+    uint32_t at = br_v17_wire_at(BR_V17_ROW(K, global_lfo_sync), 0u, 0u);
+    for (uint32_t sync = 0u; sync <= 16u; ++sync) {   /* free and each of the 16 lengths: saved, loaded, saved again the same */
+        br_app_init();
+        br_global_lfo_sync_div = (uint8_t)sync;
+        CHECK(br_capture(&r) && br_v17_clamps == 0u && r.b[4] == BR_V17_VERSION && r.b[at] == sync);
+        br_global_lfo_sync_div = (uint8_t)((sync + 5u) % 17u);
+        CHECK(br_restore(&r) && br_v17_clamps == 0u && br_global_lfo_sync_div == sync);
+        CHECK(br_capture(&o) && !memcmp(&r, &o, sizeof r));
+    }
+    for (uint32_t v = 19u; v <= 21u; ++v) for (uint32_t m = 0u; m < 4u; ++m) {   /* before v22 the byte was a punch mode: free, no clamp */
+        br_app_init();
+        CHECK(br_capture(&r));
+        r.b[4] = (uint8_t)v; r.b[at] = (uint8_t)m;
+        if (v < 21u) { r.b[br_v17_wire_at(BR_V17_ROW(K, play_a), 0u, 0u)] = r.b[br_v17_wire_at(BR_V17_ROW(K, play_b), 0u, 0u)] = 0u; }
+        br_global_lfo_sync_div = 8u;
+        CHECK(br_restore(&r) && br_v17_clamps == 0u && br_global_lfo_sync_div == 0u);
+    }
+    {   /* a v22 record with a byte past the last length: the longest length, one clamp */
+        br_app_init();
+        CHECK(br_capture(&r));
+        r.b[at] = 17u;
+        CHECK(br_restore(&r) && br_v17_clamps == 1u && br_global_lfo_sync_div == 16u);
+    }
+    br_app_init(); br_global_lfo_sync_div = 0u;
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -358,6 +530,9 @@ int main(int argc, char **argv)
     }
     engine_checks();
     every_setting();
+    play_checks();
+    chord_checks();
+    global_lfo_sync_checks();
     fuzz(10000u);
     garbage(v16);
     br_app_init();

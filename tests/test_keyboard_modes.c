@@ -23,9 +23,6 @@ int main(void) {
     {
         static const struct { uint32_t button, page; } pages[] = {
             {BTN_ENV, BR_PAGE_ENV}, {BTN_LFO, BR_PAGE_LFO}, {BTN_GLO, BR_PAGE_MIX}
-#if BR_PRODUCT_SMK37
-            , {BTN_EDIT, BR_PAGE_ROUTE}      /* SMK-37: EDIT opens PATCH 1 (no KIT LEVEL), where keys play */
-#endif
         };
         for (uint32_t i = 0; i < sizeof pages / sizeof pages[0]; ++i) {
             tap(pages[i].button); assert(br_ui.page == pages[i].page);
@@ -37,7 +34,17 @@ int main(void) {
             press_key(0);
         }
         /* KIT LEVEL is the drum mixer, where the keys never play (FM-1: EDIT; SMK-37: FADER BANK). */
-        release_key(0); br_ui.part = BR_DRUM_PART;
+        release_key(0);
+#if BR_PRODUCT_SMK37
+        /* SMK-37: the patch pages follow the global LFO on SCALE; the keys play there. */
+        br_ui.page = BR_PAGE_LFO; br_ui.screen[BR_PAGE_LFO] = BR_LFOS; tap(BTN_LFO);
+        assert(br_ui.page == BR_PAGE_ROUTE && !br_gate_page() && br_page_plays_keys());
+        press_key(2); assert(br_ui.held_note[2]); release_key(2);
+        /* CHORD: Chord mode on, with its screen; again: off, and back to the page it was opened from. */
+        tap(BTN_EDIT); assert(br_smk_chord_on && br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 5u);
+        tap(BTN_EDIT); assert(!br_smk_chord_on && br_ui.page == BR_PAGE_ROUTE);
+#endif
+        br_ui.part = BR_DRUM_PART;
 #if BR_PRODUCT_SMK37
         br_smk_fader_bank_select(1u);
         assert(br_ui.page == BR_PAGE_ROUTE && br_gate_page() && !br_page_plays_keys());
@@ -109,18 +116,23 @@ int main(void) {
               if (host_led_level_state[BTN_SEL] == FM1_LED_BRIGHT) ++on_blink; else ++off_blink; }
           assert(on_blink && off_blink); }
         br_hold_on = 0u;
-        /* KNOB BANK (logical HOME): next category on the synth SOUNDS list; HOME everywhere else. */
+        /* KNOB BANK (logical HOME) goes HOME from every page and menu, the SOUNDS list included. */
         tap(BTN_SEL); assert(br_sel_browse());
-        br_sel.cursor[0] = 0u; br_sel_move(0);
-        { const char *before = br_bank_category(br_sel.cursor[0]);
-          tap(BTN_HOME);
-          assert(br_sel_browse() && br_bank_category(br_sel.cursor[0]) != before && !strcmp(br_ui.message, br_bank_category(br_sel.cursor[0]))); }
-        tap(BTN_ENV); assert(br_ui.page == BR_PAGE_ENV && !br_sel.active);   /* any page button leaves the list */
+        tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && !br_ui.screen[BR_PAGE_HOME] && !br_sel.active);
+#if BR_PRODUCT_SMK37
+        tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 4u);   /* SMK-37: the settings page */
+#endif
+        tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 1u);   /* the second sound page */
+        tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && !br_ui.screen[BR_PAGE_HOME]);
+        br_ui.screen[BR_PAGE_HOME] = 2u;                                      /* the HOME deep menu */
+        tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && br_ui.screen[BR_PAGE_HOME] == 3u);   /* its second page */
+        tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && !br_ui.screen[BR_PAGE_HOME]);
+        tap(BTN_ENV); assert(br_ui.page == BR_PAGE_ENV);
         tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME);
         tap(BTN_SEL); assert(br_sel_browse());
         tap(BTN_SEL); assert(br_sel_browse() && br_sel.loaded);              /* second tap loads */
-        tap(BTN_HOME); assert(br_sel_browse());                              /* loaded: KNOB BANK still steps categories */
-        tap(BTN_LFO); assert(br_ui.page == BR_PAGE_LFO);                     /* ...and any page button is the way out */
+        tap(BTN_HOME); assert(br_ui.page == BR_PAGE_HOME && !br_sel.active); /* loaded: KNOB BANK goes HOME */
+        tap(BTN_LFO); assert(br_ui.page == BR_PAGE_LFO);
         tap(BTN_SEL); tap(BTN_SEL); assert(br_sel.loaded);
         tap(BTN_SEL); assert(br_ui.page == BR_PAGE_HOME);                    /* loaded: PATCH goes HOME */
         tap(BTN_FX); assert(br_ui.page == BR_PAGE_FX);

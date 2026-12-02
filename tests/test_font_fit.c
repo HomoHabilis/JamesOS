@@ -16,7 +16,7 @@ static void draw_page(uint32_t part, uint32_t page, uint32_t screen)
 int main(void)
 {
     static const uint32_t synth_presets[]={0u, 8u, BR_FIRST_PLAITS, BR_PRESET_COUNT-1u};
-    static const uint32_t kits[]={BR_KIT_BRAIDS, BR_KIT_PLAITS, BR_KIT_808, BR_KIT_909};
+    static const uint32_t kits[]={BR_KIT_PLAITS};
     uint32_t screens=0, variations=0;
     br_app_init(); cv_begin(60,40,BR_BACKGROUND); font_audit_silent=1;
     font_audit(58,0,"TEST",1); assert(font_audit_count==1);

@@ -1,15 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Parameter graphics, batch A: track sound and modulation. HD only.
- * Guide: PARAM-GRAPHICS-BUILD.md. Designs D03 ENV AMOUNT, D04 KEY TRACK,
- * D05 TUNE, D06 ENV MODE, D13 SMOOTH, D27 LFO DEPTH, D28 attenuverter glyphs
- * (in bw_mod_atten), D29 PATCH AMOUNT, D30 ENABLE, D31 source pictures,
- * D36 target pictures (mapping).
- * Owns: this file; bw_env_amount, bw_keytrack, bw_tune, bw_env_mode,
- * bw_lfo_depth (also PATCH AMOUNT), bw_enable, bw_follower, bw_gate_source,
- * bw_velocity, bw_smooth; br_param_widget_a, br_param_variant_a,
- * br_param_env_a, br_param_animated_a. Also edits, in instrument_widgets.c,
- * the HD body of bw_mod_atten.
- *
  * Included twice: from instrument_widgets.c for the drawing half, and from
  * instrument_ui.c (BR_PARAM_HOOKS defined) for the mapping hooks, which may
  * use every mapping helper defined above br_control_widget. */
@@ -236,17 +226,19 @@ static void bw_velocity(int32_t x, int32_t y, uint32_t s, uint32_t q, uint32_t v
 static uint32_t br_param_widget_a(uint32_t k, const br_control_t *c)
 {
     /* D31: PATCH source pictures, by source id (0: keep the existing one). */
-    static const uint8_t source[16] = {
+    static const uint8_t source[BR_SOURCE_COUNT] = {
         [BR_SOURCE_OFF] = BR_WIDGET_PATCH_OFF, [BR_SOURCE_OSC] = BR_WIDGET_FOLLOWER,
         [BR_SOURCE_MIX] = BR_WIDGET_FOLLOWER, [BR_SOURCE_KEY] = BR_WIDGET_KEYTRACK,
-        [BR_SOURCE_GATE] = BR_WIDGET_GATE_SOURCE, [BR_SOURCE_VELOCITY] = BR_WIDGET_VELOCITY};
+        [BR_SOURCE_GATE] = BR_WIDGET_GATE_SOURCE, [BR_SOURCE_VELOCITY] = BR_WIDGET_VELOCITY,
+        /* A song block's value is a level, like velocity; it has no picture of its own yet. */
+        [BR_SOURCE_SONG_A] = BR_WIDGET_VELOCITY, [BR_SOURCE_SONG_B] = BR_WIDGET_VELOCITY};
     uint32_t page = br_ui.screen[br_ui.page], t = br_target_control_id(k), s = br_source_control_id(k);
     if (t != BR_TARGET_COUNT)                       /* D36: LFO, PATCH and ENV/SETUP targets */
         return t == BR_TARGET_OFF || !br_target_ui_available(t) ? BR_WIDGET_PATCH_OFF :
             t == BR_TARGET_PITCH ? BR_WIDGET_TUNE :
             (t >= BR_TARGET_LFO1_RATE && t <= BR_TARGET_LFO2_RATE) ? BR_WIDGET_ORBIT :
             (t - BR_TARGET_DELAY <= 2u || t == BR_TARGET_DIST_SEND) ? BR_WIDGET_SEND : BR_WIDGET_NONE;
-    if (s != BR_SOURCE_COUNT) return s < 16u && source[s] ? source[s] : BR_WIDGET_NONE;
+    if (s != BR_SOURCE_COUNT) return s < BR_SOURCE_COUNT && source[s] ? source[s] : BR_WIDGET_NONE;
     if (br_home_filter_page() || (br_ui.page == BR_PAGE_MIX && page == 1u)) {
         if (k < 2u) return BR_WIDGET_NONE;
         return k == 2u ? BR_WIDGET_ENV_AMOUNT : br_ui.page == BR_PAGE_HOME ? BR_WIDGET_MONITOR : BR_WIDGET_SMOOTH;

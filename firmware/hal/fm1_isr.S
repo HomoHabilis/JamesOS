@@ -30,12 +30,5 @@
 	rti
 	.endm
 
-#ifndef FM1_TIMER5_MINIMAL_GPR_SAVE
-#define FM1_TIMER5_MINIMAL_GPR_SAVE 1
-#endif
-#if FM1_TIMER5_MINIMAL_GPR_SAVE
 	FM1_ISR isr_timer5, fm1_timer5_irq
-#else
-	FM1_ISR_FULL_GPRS isr_timer5, fm1_timer5_irq
-#endif
 	FM1_ISR isr_alnk0, fm1_alnk0_irq
