@@ -39,6 +39,6 @@ jobs:
           for s in $(find build -name dinghy.s); do
             echo "== $s"
             for f in fm1__sr_bit fm1__sr_latch fm1_input_tick; do
-              awk -v f="$f" '$0 ~ "^"f":" {p=1} p {print} p && $0 ~ "\\.size[ \t]+"f {p=0}' "$s" | head -120
+              awk -v f="$f" '$0 ~ "^"f":" {p=1} p {print} p && $0 ~ "\\.size[ \t]+"f {p=0}' "$s"
             done
           done
